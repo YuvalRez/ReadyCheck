@@ -6,13 +6,14 @@ import {
   createUserWithEmailAndPassword,
   GoogleAuthProvider,
   signInWithEmailAndPassword,
-  signInWithPopup,
+  signInWithRedirect,
   updateProfile,
 } from "firebase/auth";
 import { z } from "zod";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useAuth } from "@/components/providers/auth-provider";
 import { authErrorMessage } from "@/lib/firebase/auth-errors";
 import { auth } from "@/lib/firebase/client";
 import { ensureUserProfile } from "@/lib/firebase/users";
@@ -44,6 +45,7 @@ function collectFieldErrors(issues: z.ZodIssue[]): FieldErrors {
 
 export function AuthForm() {
   const router = useRouter();
+  const { authError, clearAuthError } = useAuth();
   const [mode, setMode] = useState<Mode>("signin");
   const [values, setValues] = useState({
     displayName: "",
@@ -59,12 +61,14 @@ export function AuthForm() {
   function updateField(field: FieldName, value: string) {
     setValues((current) => ({ ...current, [field]: value }));
     setFieldErrors((current) => ({ ...current, [field]: undefined }));
+    clearAuthError();
   }
 
   function switchMode(next: Mode) {
     setMode(next);
     setFieldErrors({});
     setFormError(null);
+    clearAuthError();
   }
 
   async function finishSignIn() {
@@ -79,6 +83,7 @@ export function AuthForm() {
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError(null);
+    clearAuthError();
 
     if (isSignUp) {
       const parsed = signUpSchema.safeParse(values);
@@ -135,17 +140,20 @@ export function AuthForm() {
   async function handleGoogle() {
     setFormError(null);
     setFieldErrors({});
+    clearAuthError();
     setPending("google");
 
     try {
-      await signInWithPopup(auth, googleProvider);
-      await finishSignIn();
+      // Redirect flow is the reliable path on Android when the app is
+      // installed as a PWA; the result is completed by <AuthProvider>.
+      await signInWithRedirect(auth, googleProvider);
     } catch (error) {
       setFormError(authErrorMessage(error));
-    } finally {
       setPending(null);
     }
   }
+
+  const displayedError = formError ?? authError;
 
   return (
     <div className="space-y-6">
@@ -216,12 +224,12 @@ export function AuthForm() {
           onChange={(event) => updateField("password", event.target.value)}
         />
 
-        {formError ? (
+        {displayedError ? (
           <p
             role="alert"
             className="rounded-xl border border-danger/30 bg-danger/10 px-3.5 py-2.5 text-sm text-danger"
           >
-            {formError}
+            {displayedError}
           </p>
         ) : null}
 

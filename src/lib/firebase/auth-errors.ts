@@ -12,6 +12,10 @@ const MESSAGES: Record<string, string> = {
   "auth/popup-closed-by-user": "Google sign-in was cancelled.",
   "auth/popup-blocked": "Your browser blocked the Google sign-in popup.",
   "auth/cancelled-popup-request": "Another sign-in is already in progress.",
+  "auth/redirect-cancelled-by-user": "Google sign-in was cancelled.",
+  "auth/redirect-operation-pending": "A sign-in is already in progress.",
+  "auth/web-storage-unsupported":
+    "Your browser is blocking storage, which sign-in needs. Turn off private mode or third-party blocking for this site.",
   "auth/operation-not-allowed":
     "That sign-in method isn't enabled for this Firebase project.",
   "auth/network-request-failed":
