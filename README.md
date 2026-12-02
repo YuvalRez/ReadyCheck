@@ -34,26 +34,43 @@ automatically. Groups meet up in their guild's Discord server.
 
 ## Local development
 
-**Prerequisites:** Node.js 20.9+ and npm. The Firestore emulator also needs a
-Java 21 runtime on `PATH`.
+**Prerequisites:** Node.js 20.9+ and npm, plus access to the `readycheck-1de52`
+Firebase project.
 
 ```bash
 npm install
-npm run emulators   # Auth :9099, Firestore :8080, UI :4000
 npm run dev         # http://localhost:3000
 ```
 
-`.env.local` is already set up for emulator mode (`NEXT_PUBLIC_USE_EMULATORS=true`)
-with the `demo-ready-check` project id, so no real Firebase project is required
-for day-to-day work.
+`.env.local` points at the real `readycheck-1de52` project
+(`NEXT_PUBLIC_USE_EMULATORS=false`). It is gitignored; copy `.env.example` if you
+need the key names.
 
-To point at a real Firebase project instead:
+In the Firebase console the project needs:
 
-1. Create a web app in the Firebase console.
-2. Copy its config into `.env.local` (see `.env.example`).
-3. Set `NEXT_PUBLIC_USE_EMULATORS=false`.
-4. Enable the Email/Password and Google providers, and add
-   `localhost` to the authorised domains.
+- Authentication → Sign-in method: **Email/Password** and **Google** enabled.
+- Authentication → Settings → **Authorised domains**: `localhost` (already
+  default) plus the production domain once deployed.
+- Firestore Database created, in production mode.
+
+### Emulator mode (optional)
+
+The emulators are wired up for offline work, but they need a Java 21 runtime on
+`PATH` (the Firestore emulator is a Java process).
+
+```bash
+npm run emulators   # Auth :9099, Firestore :8080, UI :4000
+```
+
+Then set `NEXT_PUBLIC_USE_EMULATORS=true` and the `demo-ready-check` project id
+in `.env.local`.
+
+### Deploying rules
+
+```bash
+npx firebase login
+npx firebase deploy --only firestore:rules,firestore:indexes
+```
 
 ### Scripts
 
