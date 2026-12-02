@@ -25,7 +25,7 @@ automatically. Groups meet up in their guild's Discord server.
 - [x] Next.js scaffold, dark UI shell, route protection
 - [x] Email/password + Google authentication (emulator-ready)
 - [x] User profile documents + baseline Firestore rules
-- [ ] Guilds, owner/admin roles, rotating invite codes
+- [x] Guilds, owner/admin roles, rotating invite codes
 - [ ] Per-guild Discord server list with invite validation
 - [ ] Lobbies: slots, waitlist auto-promotion, host transfer, activity feed
 - [ ] Nudge button with shared 2-minute cooldown

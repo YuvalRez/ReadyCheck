@@ -2,12 +2,79 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Users may only read and edit their own profile document.
-    match /users/{userId} {
-      allow read: if request.auth != null && request.auth.uid == userId;
+    // ---------------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------------
+    function signedIn() {
+      return request.auth != null;
+    }
 
-      allow create: if request.auth != null
-        && request.auth.uid == userId
+    function uid() {
+      return request.auth.uid;
+    }
+
+    function guildRef(guildId) {
+      return /databases/$(database)/documents/guilds/$(guildId);
+    }
+
+    function memberRef(guildId, userId) {
+      return /databases/$(database)/documents/guilds/$(guildId)/members/$(userId);
+    }
+
+    function joinRef(guildId, userId) {
+      return /databases/$(database)/documents/guilds/$(guildId)/joins/$(userId);
+    }
+
+    function inviteRef(code) {
+      return /databases/$(database)/documents/invites/$(code);
+    }
+
+    function isMember(guildId) {
+      return signedIn() && exists(memberRef(guildId, uid()));
+    }
+
+    function myRole(guildId) {
+      return get(memberRef(guildId, uid())).data.role;
+    }
+
+    function isOwner(guildId) {
+      return isMember(guildId) && myRole(guildId) == 'owner';
+    }
+
+    function isAdmin(guildId) {
+      return isMember(guildId) && myRole(guildId) in ['owner', 'admin'];
+    }
+
+    function validName(name) {
+      return name is string && name.size() >= 2 && name.size() <= 48;
+    }
+
+    function validDescription(description) {
+      return description == null
+        || (description is string && description.size() <= 200);
+    }
+
+    function validInviteCode(code) {
+      return code is string && code.size() == 8;
+    }
+
+    function validMember(data) {
+      return data.role in ['owner', 'admin', 'member']
+        && data.displayName is string
+        && data.displayName.size() >= 2
+        && data.displayName.size() <= 32
+        && (data.photoURL == null || data.photoURL is string)
+        && data.joinedAt == request.time;
+    }
+
+    // ---------------------------------------------------------------------
+    // User profiles (and the per-user guild mirror used for cheap listing)
+    // ---------------------------------------------------------------------
+    match /users/{userId} {
+      allow read: if signedIn() && uid() == userId;
+
+      allow create: if signedIn()
+        && uid() == userId
         && request.resource.data.keys().hasOnly([
           'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'
         ])
@@ -16,8 +83,8 @@ service cloud.firestore {
         && request.resource.data.displayName.size() >= 2
         && request.resource.data.displayName.size() <= 32;
 
-      allow update: if request.auth != null
-        && request.auth.uid == userId
+      allow update: if signedIn()
+        && uid() == userId
         && request.resource.data.keys().hasOnly([
           'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'
         ])
@@ -28,11 +95,159 @@ service cloud.firestore {
         && request.resource.data.createdAt == resource.data.createdAt;
 
       allow delete: if false;
+
+      // One document per guild the user belongs to. Written in the same
+      // transaction as the membership so listings never drift.
+      match /guilds/{guildId} {
+        allow read: if signedIn() && uid() == userId;
+
+        allow create: if signedIn()
+          && uid() == userId
+          && request.resource.data.keys().hasOnly(['guildId', 'joinedAt'])
+          && request.resource.data.guildId == guildId
+          && request.resource.data.joinedAt == request.time
+          && existsAfter(memberRef(guildId, userId));
+
+        allow update: if false;
+
+        // Leaving (self) and being removed (admin of that guild).
+        allow delete: if signedIn()
+          && (uid() == userId || isAdmin(guildId));
+      }
     }
 
-    // Everything else is locked down until the guild and lobby rules land.
-    match /{document=**} {
-      allow read, write: if false;
+    // ---------------------------------------------------------------------
+    // Guilds
+    // ---------------------------------------------------------------------
+    match /guilds/{guildId} {
+      allow get: if isMember(guildId);
+      allow list: if false;
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'name', 'description', 'ownerId', 'inviteCode',
+          'nudgeCooldownSeconds', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.ownerId == uid()
+        && validName(request.resource.data.name)
+        && validDescription(request.resource.data.description)
+        && validInviteCode(request.resource.data.inviteCode)
+        && request.resource.data.nudgeCooldownSeconds == 120
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isAdmin(guildId)
+        && request.resource.data.keys().hasOnly([
+          'name', 'description', 'ownerId', 'inviteCode',
+          'nudgeCooldownSeconds', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && validName(request.resource.data.name)
+        && validDescription(request.resource.data.description)
+        && validInviteCode(request.resource.data.inviteCode)
+        && request.resource.data.nudgeCooldownSeconds is int
+        && request.resource.data.nudgeCooldownSeconds >= 30
+        && request.resource.data.updatedAt == request.time;
+
+      // Deleting a guild would orphan its subcollections; not supported in v1.
+      allow delete: if false;
+
+      // -------------------------------------------------------------------
+      // Members
+      // -------------------------------------------------------------------
+      match /members/{userId} {
+        allow get: if signedIn() && (uid() == userId || isMember(guildId));
+        allow list: if isMember(guildId);
+
+        allow create: if signedIn()
+          && uid() == userId
+          && request.resource.data.keys().hasOnly([
+            'role', 'displayName', 'photoURL', 'joinedAt'
+          ])
+          && validMember(request.resource.data)
+          && (
+            // Founding owner: written alongside the guild in one transaction.
+            (
+              request.resource.data.role == 'owner'
+              && existsAfter(guildRef(guildId))
+              && getAfter(guildRef(guildId)).data.ownerId == userId
+            )
+            ||
+            // Joining: the write-only ledger proves a valid invite was used.
+            (
+              request.resource.data.role == 'member'
+              && existsAfter(joinRef(guildId, userId))
+              && getAfter(joinRef(guildId, userId)).data.guildId == guildId
+            )
+          );
+
+        allow update: if isOwner(guildId)
+          && userId != uid()
+          && resource.data.role in ['admin', 'member']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
+          && request.resource.data.role in ['admin', 'member'];
+
+        allow update: if signedIn()
+          && uid() == userId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'displayName', 'photoURL'
+          ])
+          && request.resource.data.displayName is string
+          && request.resource.data.displayName.size() >= 2
+          && request.resource.data.displayName.size() <= 32
+          && (request.resource.data.photoURL == null
+              || request.resource.data.photoURL is string);
+
+        // Leave (self, never the owner), or be removed by an owner/admin.
+        allow delete: if signedIn()
+          && (
+            (uid() == userId && resource.data.role != 'owner')
+            || (isOwner(guildId) && resource.data.role in ['admin', 'member'])
+            || (isAdmin(guildId) && myRole(guildId) == 'admin'
+                && resource.data.role == 'member')
+          );
+      }
+
+      // -------------------------------------------------------------------
+      // Join ledger: write-only proof that a valid invite code was used.
+      // -------------------------------------------------------------------
+      match /joins/{userId} {
+        allow create: if signedIn()
+          && uid() == userId
+          && request.resource.data.keys().hasOnly(['code', 'guildId', 'createdAt'])
+          && request.resource.data.guildId == guildId
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.code is string
+          && exists(inviteRef(request.resource.data.code))
+          && get(inviteRef(request.resource.data.code)).data.guildId == guildId
+          && !exists(memberRef(guildId, userId));
+
+        allow read, update, delete: if false;
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // Invite codes. Codes are unguessable, so a signed-in user may look one
+    // up only if they already know it; listing them is never allowed.
+    // ---------------------------------------------------------------------
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['guildId', 'createdBy', 'createdAt'])
+        && request.resource.data.createdBy == uid()
+        && request.resource.data.createdAt == request.time
+        && validInviteCode(code)
+        && getAfter(guildRef(request.resource.data.guildId)).data.inviteCode == code
+        && (
+          isAdmin(request.resource.data.guildId)
+          || getAfter(guildRef(request.resource.data.guildId)).data.ownerId == uid()
+        );
+
+      allow update: if false;
+      allow delete: if signedIn() && isAdmin(resource.data.guildId);
     }
   }
 }
