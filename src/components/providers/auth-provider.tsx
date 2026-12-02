@@ -28,6 +28,11 @@ type AuthContextValue = {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+// `getRedirectResult` consumes the pending redirect credential, so it must run
+// exactly once per page load. React Strict Mode runs effects twice in dev, and
+// the second call would resolve with `null` and lose the sign-in.
+let redirectResultHandled = false;
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
@@ -46,23 +51,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     // Completes a Google redirect sign-in on return to the app, and makes sure
     // the profile document exists (idempotent for returning users).
-    getRedirectResult(auth)
-      .then(async (result) => {
-        if (!active || !result?.user) return;
+    if (!redirectResultHandled) {
+      redirectResultHandled = true;
 
-        try {
-          await ensureUserProfile(result.user);
-        } catch (error) {
-          console.error("Could not finish the Google sign-in profile", error);
+      getRedirectResult(auth)
+        .then(async (result) => {
+          if (!result?.user) return;
+
+          try {
+            await ensureUserProfile(result.user);
+          } catch (error) {
+            console.error("Could not finish the Google sign-in profile", error);
+            if (active) setAuthError(authErrorMessage(error));
+          }
+        })
+        .catch((error: unknown) => {
+          console.error("Google redirect sign-in failed", error);
           if (active) setAuthError(authErrorMessage(error));
-        }
-      })
-      .catch((error: unknown) => {
-        console.error("Google redirect sign-in failed", error);
-        if (!active) return;
-        setAuthError(authErrorMessage(error));
-        setLoading(false);
-      });
+        });
+    }
 
     return () => {
       active = false;

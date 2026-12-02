@@ -2,10 +2,12 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { FirebaseError } from "firebase/app";
 import {
   createUserWithEmailAndPassword,
   GoogleAuthProvider,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signInWithRedirect,
   updateProfile,
 } from "firebase/auth";
@@ -25,6 +27,27 @@ type FieldErrors = Partial<Record<FieldName, string>>;
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
+
+/**
+ * Inside an installed PWA a popup opens in a separate browser context and the
+ * credential never comes back, so redirect is the only option there.
+ */
+function isInstalledPwa() {
+  if (typeof window === "undefined") return false;
+
+  const standalone = window.matchMedia?.("(display-mode: standalone)").matches;
+  const iosStandalone =
+    (window.navigator as Navigator & { standalone?: boolean }).standalone ===
+    true;
+
+  return Boolean(standalone || iosStandalone);
+}
+
+const POPUP_UNAVAILABLE = new Set([
+  "auth/popup-blocked",
+  "auth/operation-not-supported-in-this-environment",
+  "auth/web-storage-unsupported",
+]);
 
 function collectFieldErrors(issues: z.ZodIssue[]): FieldErrors {
   const errors: FieldErrors = {};
@@ -144,9 +167,29 @@ export function AuthForm() {
     setPending("google");
 
     try {
-      // Redirect flow is the reliable path on Android when the app is
-      // installed as a PWA; the result is completed by <AuthProvider>.
-      await signInWithRedirect(auth, googleProvider);
+      // Redirect is required in an installed PWA, but in a normal browser tab
+      // the popup is far more reliable: the redirect flow keeps its pending
+      // credential on the *.firebaseapp.com origin, which modern browsers
+      // partition or block as third-party storage, and then returns null with
+      // no error.
+      if (isInstalledPwa()) {
+        await signInWithRedirect(auth, googleProvider);
+        return; // the page is navigating away
+      }
+
+      try {
+        await signInWithPopup(auth, googleProvider);
+        await finishSignIn();
+      } catch (error) {
+        const code = error instanceof FirebaseError ? error.code : "";
+
+        if (!POPUP_UNAVAILABLE.has(code)) throw error;
+
+        // Popups can still be refused (blockers, mobile browsers). Fall back to
+        // the redirect flow, which is a top-level navigation.
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
     } catch (error) {
       setFormError(authErrorMessage(error));
       setPending(null);
