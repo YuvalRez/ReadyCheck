@@ -7,14 +7,17 @@ import {
   Check,
   Copy,
   Crown,
+  Pencil,
   RefreshCw,
   ShieldCheck,
   Trash2,
   UserMinus,
 } from "lucide-react";
 
+import { GuildSettingsForm } from "@/components/guilds/guild-settings-form";
 import { useAuth } from "@/components/providers/auth-provider";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import {
   GuildError,
@@ -41,6 +44,7 @@ export function GuildView({ guildId }: { guildId: string }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [editing, setEditing] = useState(false);
 
   const me = members.find((member) => member.id === user?.uid) ?? null;
   const myRole: GuildRole | null = me?.role ?? null;
@@ -184,20 +188,42 @@ export function GuildView({ guildId }: { guildId: string }) {
             </p>
           </div>
 
-          {myRole && myRole !== "owner" ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleLeave}
-              loading={busyAction === "leave"}
-              className="text-danger hover:bg-danger/10 hover:text-danger"
-            >
-              <UserMinus className="h-4 w-4" />
-              Leave
-            </Button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-1">
+            {admin ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setEditing(true)}
+              >
+                <Pencil className="h-4 w-4" />
+                Edit details
+              </Button>
+            ) : null}
+
+            {myRole && myRole !== "owner" ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleLeave}
+                loading={busyAction === "leave"}
+                className="text-danger hover:bg-danger/10 hover:text-danger"
+              >
+                <UserMinus className="h-4 w-4" />
+                Leave
+              </Button>
+            ) : null}
+          </div>
         </div>
       </header>
+
+      <Dialog
+        open={editing}
+        onClose={() => setEditing(false)}
+        title="Guild details"
+        description="Owners and admins can change the name and description."
+      >
+        <GuildSettingsForm guild={guild} onSaved={() => setEditing(false)} />
+      </Dialog>
 
       {actionError ? (
         <p
