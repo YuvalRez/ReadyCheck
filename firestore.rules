@@ -67,6 +67,23 @@ service cloud.firestore {
         && data.joinedAt == request.time;
     }
 
+    function validDiscordCode(code) {
+      return code is string && code.matches('^[A-Za-z0-9-]{2,64}$');
+    }
+
+    function validServerUrl(url) {
+      return url is string && url.matches('^https://discord[.]gg/[A-Za-z0-9-]{2,64}$');
+    }
+
+    function validServerIcon(icon) {
+      return icon == null
+        || (icon is string && icon.matches('^https://cdn[.]discordapp[.]com/icons/'));
+    }
+
+    function validServerName(name) {
+      return name is string && name.size() >= 1 && name.size() <= 80;
+    }
+
     // ---------------------------------------------------------------------
     // User profiles (and the per-user guild mirror used for cheap listing)
     // ---------------------------------------------------------------------
@@ -207,6 +224,46 @@ service cloud.firestore {
             || (isAdmin(guildId) && myRole(guildId) == 'admin'
                 && resource.data.role == 'member')
           );
+      }
+
+      // -------------------------------------------------------------------
+      // Discord servers. Document id is the Discord guild id, so the same
+      // server can only be listed once regardless of which invite is used.
+      // -------------------------------------------------------------------
+      match /servers/{serverId} {
+        allow get, list: if isMember(guildId);
+
+        allow create: if isAdmin(guildId)
+          && request.resource.data.keys().hasOnly([
+            'discordGuildId', 'code', 'inviteUrl', 'name', 'iconUrl',
+            'status', 'addedBy', 'createdAt', 'lastCheckedAt'
+          ])
+          && request.resource.data.discordGuildId == serverId
+          && request.resource.data.addedBy == uid()
+          && request.resource.data.status == 'live'
+          && validServerName(request.resource.data.name)
+          && validServerIcon(request.resource.data.iconUrl)
+          && validServerUrl(request.resource.data.inviteUrl)
+          && validDiscordCode(request.resource.data.code)
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.lastCheckedAt == request.time;
+
+        // Refreshing an invite and the weekly status check. Membership fields
+        // (addedBy, createdAt, discordGuildId) can never change.
+        allow update: if isAdmin(guildId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'code', 'inviteUrl', 'name', 'iconUrl', 'status', 'lastCheckedAt'
+          ])
+          && request.resource.data.status in ['live', 'invalid']
+          && validServerName(request.resource.data.name)
+          && validServerIcon(request.resource.data.iconUrl)
+          && validServerUrl(request.resource.data.inviteUrl)
+          && validDiscordCode(request.resource.data.code)
+          && request.resource.data.lastCheckedAt == request.time;
+
+        // Hard delete. Lobbies referencing a removed server must clear their
+        // link and log an event; that lands with the lobby feature.
+        allow delete: if isAdmin(guildId);
       }
 
       // -------------------------------------------------------------------

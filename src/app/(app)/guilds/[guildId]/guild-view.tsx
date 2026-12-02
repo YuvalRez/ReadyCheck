@@ -14,6 +14,7 @@ import {
   UserMinus,
 } from "lucide-react";
 
+import { DiscordServers } from "@/components/guilds/discord-servers";
 import { GuildSettingsForm } from "@/components/guilds/guild-settings-form";
 import { useAuth } from "@/components/providers/auth-provider";
 import { Button } from "@/components/ui/button";
@@ -271,6 +272,8 @@ export function GuildView({ guildId }: { guildId: string }) {
           </div>
         </section>
       ) : null}
+
+      <DiscordServers guildId={guildId} canManage={admin} />
 
       <section className="mt-6">
         <div className="flex items-center justify-between gap-3">

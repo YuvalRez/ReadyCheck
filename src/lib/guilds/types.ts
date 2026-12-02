@@ -21,6 +21,22 @@ export type GuildMember = {
   joinedAt: Timestamp | null;
 };
 
+export type GuildServerStatus = "live" | "invalid";
+
+export type GuildServer = {
+  /** Discord guild (server) id; one entry per Discord server. */
+  id: string;
+  discordGuildId: string;
+  code: string;
+  inviteUrl: string;
+  name: string;
+  iconUrl: string | null;
+  status: GuildServerStatus;
+  addedBy: string;
+  createdAt: Timestamp | null;
+  lastCheckedAt: Timestamp | null;
+};
+
 export const ROLE_LABEL: Record<GuildRole, string> = {
   owner: "Owner",
   admin: "Admin",

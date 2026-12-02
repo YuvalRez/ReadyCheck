@@ -12,7 +12,13 @@ import {
 } from "firebase/firestore";
 
 import { db } from "@/lib/firebase/client";
-import type { Guild, GuildMember, GuildRole } from "./types";
+import type {
+  Guild,
+  GuildMember,
+  GuildRole,
+  GuildServer,
+  GuildServerStatus,
+} from "./types";
 
 function toGuild(snapshot: DocumentSnapshot<DocumentData>): Guild {
   const data = snapshot.data() ?? {};
@@ -38,6 +44,23 @@ function toMember(snapshot: DocumentSnapshot<DocumentData>): GuildMember {
     displayName: (data.displayName as string) ?? "Player",
     photoURL: (data.photoURL as string | null) ?? null,
     joinedAt: data.joinedAt ?? null,
+  };
+}
+
+function toServer(snapshot: DocumentSnapshot<DocumentData>): GuildServer {
+  const data = snapshot.data() ?? {};
+
+  return {
+    id: snapshot.id,
+    discordGuildId: (data.discordGuildId as string) ?? snapshot.id,
+    code: (data.code as string) ?? "",
+    inviteUrl: (data.inviteUrl as string) ?? "",
+    name: (data.name as string) ?? "Discord server",
+    iconUrl: (data.iconUrl as string | null) ?? null,
+    status: (data.status as GuildServerStatus) ?? "live",
+    addedBy: (data.addedBy as string) ?? "",
+    createdAt: data.createdAt ?? null,
+    lastCheckedAt: data.lastCheckedAt ?? null,
   };
 }
 
@@ -161,4 +184,44 @@ export function useGuildMembers(guildId: string) {
   }, [guildId]);
 
   return { members, loading, error };
+}
+
+export function useGuildServers(guildId: string) {
+  const [servers, setServers] = useState<GuildServer[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    // No orderBy here: a freshly added document with a pending serverTimestamp
+    // is not returned by ordered queries until it commits, which makes the
+    // list flicker. Sorting client-side keeps newly added servers visible.
+    const unsubscribe = onSnapshot(
+      collection(db, "guilds", guildId, "servers"),
+      (snapshot) => {
+        const list = snapshot.docs
+          .map(toServer)
+          .sort((a, b) => {
+            const aTime = a.createdAt?.toMillis() ?? Number.MAX_SAFE_INTEGER;
+            const bTime = b.createdAt?.toMillis() ?? Number.MAX_SAFE_INTEGER;
+
+            return aTime === bTime
+              ? a.name.localeCompare(b.name)
+              : aTime - bTime;
+          });
+
+        setServers(list);
+        setLoading(false);
+        setError(null);
+      },
+      (snapshotError) => {
+        console.error(`Could not load servers of ${guildId}`, snapshotError);
+        setLoading(false);
+        setError("Could not load the Discord servers.");
+      },
+    );
+
+    return unsubscribe;
+  }, [guildId]);
+
+  return { servers, loading, error };
 }
