@@ -114,3 +114,8 @@ firebase.json               emulator + deploy config
 - Firestore rules are the authorization layer — UI checks are UX only.
 - Roster mutations will go through Cloud Functions so counters and waitlist
   promotion stay transactional.
+- Authenticated routes use a thin Server Component `page.tsx` that exports
+  `instant = false` and renders a sibling client view (e.g.
+  `guilds/page.tsx` → `guilds/guilds-view.tsx`). The `(app)` auth gate renders a
+  loader until the Firebase session resolves, so Next 16 would otherwise report
+  the page as a "dropped segment" in instant-navigation validation.
