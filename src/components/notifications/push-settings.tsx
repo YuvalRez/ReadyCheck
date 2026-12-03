@@ -173,8 +173,8 @@ export function PushSettings() {
             <h2 className="text-sm font-medium">Push notifications</h2>
             <p className="mt-1 max-w-lg text-xs text-muted">
               Get nudged even when Ready Check is in the background. Lobby
-              announcements go to everyone in the guild; room notices go to
-              confirmed players, and nudges go only to the player you nudge.
+              announcements and room notices go to everyone in the guild; nudges
+              go only to the player you nudge.
             </p>
 
             {state === "checking" ? (

@@ -31,6 +31,16 @@ function fail(status: number, error: string) {
   return NextResponse.json({ error }, { status });
 }
 
+async function guildRecipients(guildId: string, excludeUid: string) {
+  const memberSnapshot = await adminDb
+    .collection(`guilds/${guildId}/members`)
+    .get();
+
+  return memberSnapshot.docs
+    .map((entry) => entry.id)
+    .filter((memberId) => memberId !== excludeUid);
+}
+
 export async function POST(request: NextRequest) {
   const authorization = request.headers.get("authorization");
   const idToken = authorization?.startsWith("Bearer ")
@@ -65,11 +75,23 @@ export async function POST(request: NextRequest) {
   );
   const memberRef = adminDb.doc(`guilds/${body.guildId}/members/${uid}`);
 
-  const [guildSnap, lobbySnap, memberSnap] = await Promise.all([
-    guildRef.get(),
-    lobbyRef.get(),
-    memberRef.get(),
-  ]);
+  let guildSnap;
+  let lobbySnap;
+  let memberSnap;
+
+  try {
+    [guildSnap, lobbySnap, memberSnap] = await Promise.all([
+      guildRef.get(),
+      lobbyRef.get(),
+      memberRef.get(),
+    ]);
+  } catch (error) {
+    console.error("Push send: Firestore lookup failed", error);
+    return fail(
+      500,
+      "Push server could not access Firestore. Check Firebase Admin credentials.",
+    );
+  }
 
   if (!guildSnap.exists || !lobbySnap.exists) {
     return fail(404, "That lobby no longer exists.");
@@ -131,13 +153,7 @@ export async function POST(request: NextRequest) {
       return fail(409, "That lobby is no longer new.");
     }
 
-    const memberSnapshot = await adminDb
-      .collection(`guilds/${body.guildId}/members`)
-      .get();
-
-    recipients = memberSnapshot.docs
-      .map((entry) => entry.id)
-      .filter((memberId) => memberId !== uid);
+    recipients = await guildRecipients(body.guildId, uid);
     sourceMillis = createdAt.toMillis();
     title = `New ${gameName} lobby`;
     bodyText = `${actorName} is looking for players in ${guildName}.`;
@@ -170,11 +186,18 @@ export async function POST(request: NextRequest) {
       sourceRef = adminDb.doc(
         `guilds/${body.guildId}/lobbies/${body.lobbyId}/notices/latest`,
       );
-      recipients = Object.keys(confirmed).filter(
-        (playerId) => playerId !== uid,
-      );
-      title = `Room notice for ${gameName}`;
-      bodyText = `${actorName} is calling everyone to Discord in ${guildName}.`;
+      recipients = await guildRecipients(body.guildId, uid);
+
+      const slotCount = typeof lobby.slotCount === "number" ? lobby.slotCount : 0;
+      const openSlots = Math.max(0, slotCount - Object.keys(confirmed).length);
+      title =
+        openSlots > 0
+          ? `${gameName} is looking for ${openSlots} more`
+          : `Room notice for ${gameName}`;
+      bodyText =
+        openSlots > 0
+          ? `${actorName} is still looking for players in ${guildName}.`
+          : `${actorName} pinged ${guildName} about ${gameName}.`;
       tag = `notice-${body.lobbyId}`;
     }
 
@@ -215,34 +238,39 @@ export async function POST(request: NextRequest) {
   // Write the in-app inbox entries even when nobody has a push token, so the
   // history is complete on every device. A lobby announcement can reach more
   // members than one Firestore batch allows, so write in chunks.
-  for (let start = 0; start < recipients.length; start += 400) {
-    const inboxBatch = adminDb.batch();
+  try {
+    for (let start = 0; start < recipients.length; start += 400) {
+      const inboxBatch = adminDb.batch();
 
-    for (const recipient of recipients.slice(start, start + 400)) {
-      inboxBatch.set(
-        adminDb
-          .collection("users")
-          .doc(recipient)
-          .collection("notifications")
-          .doc(notificationId),
-        {
-          type: body.type,
-          title,
-          body: bodyText,
-          url,
-          guildId: body.guildId,
-          guildName,
-          lobbyId: body.lobbyId,
-          lobbyName: gameName,
-          actorId: uid,
-          actorName,
-          read: false,
-          createdAt: FieldValue.serverTimestamp(),
-        },
-      );
+      for (const recipient of recipients.slice(start, start + 400)) {
+        inboxBatch.set(
+          adminDb
+            .collection("users")
+            .doc(recipient)
+            .collection("notifications")
+            .doc(notificationId),
+          {
+            type: body.type,
+            title,
+            body: bodyText,
+            url,
+            guildId: body.guildId,
+            guildName,
+            lobbyId: body.lobbyId,
+            lobbyName: gameName,
+            actorId: uid,
+            actorName,
+            read: false,
+            createdAt: FieldValue.serverTimestamp(),
+          },
+        );
+      }
+
+      await inboxBatch.commit();
     }
-
-    await inboxBatch.commit();
+  } catch (error) {
+    console.error("Push send: could not write inbox notifications", error);
+    return fail(500, "Could not save inbox notifications.");
   }
 
   const deviceSnapshots = await Promise.all(

@@ -173,7 +173,7 @@ export function LobbyView({
       const delivered = await notifyRoom(user, guildId, lobbyId);
 
       if (delivered) {
-        setNotice("Room notification sent.");
+        setNotice("Notification sent to the guild.");
       } else {
         setActionError(
           "Room notice recorded, but push delivery failed. Check the push setup.",

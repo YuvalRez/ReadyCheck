@@ -198,13 +198,15 @@ export async function createLobby(
 
   // Best-effort: everyone else in the guild gets an inbox entry and a push.
   // The lobby already exists, so a failed announcement must not fail creation.
-  void requestPush({
-    guildId,
-    lobbyId: lobbyRef.id,
-    type: "lobby",
-  }).catch((error) => {
+  try {
+    await requestPush({
+      guildId,
+      lobbyId: lobbyRef.id,
+      type: "lobby",
+    });
+  } catch (error) {
     console.warn("Lobby opened, but the guild announcement failed", error);
-  });
+  }
 
   return lobbyRef.id;
 }
@@ -522,7 +524,7 @@ export async function nudgePlayer(
 
 /**
  * Records the room notice, then asks the server to write inbox entries for the
- * confirmed players and send the push. Returns whether that delivery step
+ * guild members and send the push. Returns whether that delivery step
  * succeeded; a failure never rolls back the notice or its activity event.
  */
 export async function notifyRoom(

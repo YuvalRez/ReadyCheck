@@ -48,7 +48,7 @@ export function RoomNoticeButton({
       title={
         cooling
           ? "Wait for the notification cooldown"
-          : "Send another notification to everyone in this lobby"
+          : "Resend a notification to everyone in the guild"
       }
     >
       {!pending ? <Megaphone className="h-4 w-4" /> : null}
