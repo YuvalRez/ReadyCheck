@@ -307,8 +307,10 @@ service cloud.firestore {
         && request.resource.data.get('noticeCooldownSeconds', 120) <= 3600
         && request.resource.data.updatedAt == request.time;
 
-      // Deleting a guild would orphan its subcollections; not supported in v1.
-      allow delete: if false;
+      // Only the owner can delete a guild. The client removes the known
+      // subcollections first, then the guild document, then the owner's
+      // membership document.
+      allow delete: if signedIn() && resource.data.ownerId == uid();
 
       // -------------------------------------------------------------------
       // Members
@@ -364,6 +366,13 @@ service cloud.firestore {
             || (isAdmin(guildId) && myRole(guildId) == 'admin'
                 && resource.data.role == 'member')
           );
+
+        // The owner removes their own membership as the final cleanup step
+        // after the guild document has been deleted.
+        allow delete: if signedIn()
+          && uid() == userId
+          && resource.data.role == 'owner'
+          && !exists(guildRef(guildId));
       }
 
       // -------------------------------------------------------------------
@@ -617,7 +626,8 @@ service cloud.firestore {
                     && request.resource.data.detail.size() <= 200))
             && request.resource.data.createdAt == request.time;
 
-          allow update, delete: if false;
+          allow update: if false;
+          allow delete: if isOwner(guildId);
         }
 
         // -----------------------------------------------------------------
@@ -649,7 +659,7 @@ service cloud.firestore {
                  's'
                );
 
-          allow delete: if false;
+          allow delete: if isOwner(guildId);
         }
 
         // -----------------------------------------------------------------
@@ -678,7 +688,7 @@ service cloud.firestore {
             && request.resource.data.at == request.time
             && request.time >= resource.data.at + duration.value(2, 'm');
 
-          allow delete: if false;
+          allow delete: if isOwner(guildId);
         }
       }
 
@@ -696,7 +706,8 @@ service cloud.firestore {
           && get(inviteRef(request.resource.data.code)).data.guildId == guildId
           && !exists(memberRef(guildId, userId));
 
-        allow read, update, delete: if false;
+        allow read, delete: if isOwner(guildId);
+        allow update: if false;
       }
     }
 

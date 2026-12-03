@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ShieldAlert } from "lucide-react";
 
+import { DeleteGuild } from "@/components/guilds/delete-guild";
 import { DiscordServers } from "@/components/guilds/discord-servers";
 import { GuildGames } from "@/components/guilds/guild-games";
 import { GuildInviteCode } from "@/components/guilds/guild-invite-code";
@@ -20,6 +21,7 @@ export function GuildSettingsView({ guildId }: { guildId: string }) {
 
   const me = members.find((member) => member.id === user?.uid) ?? null;
   const admin = isGuildAdmin(me?.role);
+  const owner = me?.role === "owner";
 
   if (loading || membersLoading) {
     return (
@@ -106,6 +108,8 @@ export function GuildSettingsView({ guildId }: { guildId: string }) {
       <DiscordServers guildId={guildId} canManage />
 
       <GuildGames guildId={guildId} />
+
+      {owner ? <DeleteGuild guild={guild} /> : null}
     </div>
   );
 }

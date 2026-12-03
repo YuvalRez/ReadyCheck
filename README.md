@@ -27,6 +27,7 @@ automatically. Groups meet up in their guild's Discord server.
 - [x] User profile documents + baseline Firestore rules
 - [x] Guilds, owner/admin roles, rotating invite codes
 - [x] Guild tabs: Overview, Lobbies, and admin-only Settings
+- [x] Owner-only guild deletion with typed confirmation
 - [x] Per-guild Discord server list with invite validation
 - [x] Per-guild game list managed from Settings
 - [x] Lobbies: start time, custom squad size, waitlist auto-promotion, host transfer

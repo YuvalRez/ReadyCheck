@@ -3,10 +3,13 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   runTransaction,
   serverTimestamp,
   updateDoc,
   writeBatch,
+  type CollectionReference,
+  type DocumentReference,
 } from "firebase/firestore";
 
 import { db } from "@/lib/firebase/client";
@@ -216,4 +219,91 @@ export async function removeMember(guildId: string, userId: string) {
 
 export async function leaveGuild(guildId: string, userId: string) {
   await removeMember(guildId, userId);
+}
+
+const DELETE_BATCH_SIZE = 450;
+
+async function deleteRefs(refs: DocumentReference[]) {
+  for (let start = 0; start < refs.length; start += DELETE_BATCH_SIZE) {
+    const batch = writeBatch(db);
+    for (const ref of refs.slice(start, start + DELETE_BATCH_SIZE)) {
+      batch.delete(ref);
+    }
+    await batch.commit();
+  }
+}
+
+async function deleteCollection(ref: CollectionReference) {
+  const snapshot = await getDocs(ref);
+  await deleteRefs(snapshot.docs.map((entry) => entry.ref));
+}
+
+// Firestore does not cascade a document delete into its subcollections. The
+// client cleans the known guild tree first, then removes the guild document.
+// Owner permissions are still in effect until the guild disappears, so the
+// owner's own membership is removed last.
+export async function deleteGuild(user: User, guildId: string) {
+  const guildRef = doc(db, "guilds", guildId);
+  const guildSnap = await getDoc(guildRef);
+
+  if (!guildSnap.exists()) {
+    throw new GuildError("That guild no longer exists.");
+  }
+
+  const guild = guildSnap.data();
+  const ownerId = guild.ownerId as string | undefined;
+
+  if (!ownerId || ownerId !== user.uid) {
+    throw new GuildError("Only the guild owner can delete this guild.");
+  }
+
+  const members = await getDocs(collection(db, "guilds", guildId, "members"));
+  const memberIds = members.docs.map((member) => member.id);
+
+  // Drop the guild from every member's personal list while they still count
+  // as members for the rules.
+  await deleteRefs(
+    memberIds.map((memberId) =>
+      doc(db, "users", memberId, "guilds", guildId),
+    ),
+  );
+
+  const inviteCode = guild.inviteCode as string | undefined;
+  if (inviteCode) {
+    await deleteRefs([doc(db, "invites", inviteCode)]);
+  }
+
+  // Nested lobby documents go before the lobbies that contain them.
+  const lobbies = await getDocs(collection(db, "guilds", guildId, "lobbies"));
+  for (const lobby of lobbies.docs) {
+    await Promise.all([
+      deleteCollection(
+        collection(db, "guilds", guildId, "lobbies", lobby.id, "events"),
+      ),
+      deleteCollection(
+        collection(db, "guilds", guildId, "lobbies", lobby.id, "notices"),
+      ),
+      deleteCollection(
+        collection(db, "guilds", guildId, "lobbies", lobby.id, "nudges"),
+      ),
+    ]);
+  }
+  await deleteRefs(lobbies.docs.map((lobby) => lobby.ref));
+
+  await Promise.all([
+    deleteCollection(collection(db, "guilds", guildId, "servers")),
+    deleteCollection(collection(db, "guilds", guildId, "games")),
+    deleteCollection(collection(db, "guilds", guildId, "joins")),
+  ]);
+
+  await deleteRefs(
+    members.docs
+      .filter((member) => member.id !== ownerId)
+      .map((member) => member.ref),
+  );
+
+  await deleteRefs([guildRef]);
+
+  // The owner can only remove this member document after the guild is gone.
+  await deleteRefs([doc(db, "guilds", guildId, "members", ownerId)]);
 }
