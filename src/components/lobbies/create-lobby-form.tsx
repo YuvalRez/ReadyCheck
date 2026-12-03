@@ -21,6 +21,7 @@ type FieldErrors = {
   mode?: string;
   note?: string;
   slotCount?: string;
+  startsAt?: string;
 };
 
 export function CreateLobbyForm({
@@ -40,6 +41,7 @@ export function CreateLobbyForm({
   const [note, setNote] = useState("");
   const [slotCount, setSlotCount] = useState("5");
   const [serverId, setServerId] = useState("");
+  const [startsAt, setStartsAt] = useState("");
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -75,6 +77,7 @@ export function CreateLobbyForm({
       note,
       slotCount,
       serverId: serverId || null,
+      startsAt: startsAt || null,
     });
 
     if (!parsed.success) {
@@ -82,7 +85,10 @@ export function CreateLobbyForm({
       for (const issue of parsed.error.issues) {
         const key = issue.path[0];
         if (
-          (key === "mode" || key === "note" || key === "slotCount") &&
+          (key === "mode" ||
+            key === "note" ||
+            key === "slotCount" ||
+            key === "startsAt") &&
           !errors[key]
         ) {
           errors[key] = issue.message;
@@ -187,6 +193,19 @@ export function CreateLobbyForm({
         }}
       />
 
+      <Input
+        label="Starts at (optional)"
+        name="startsAt"
+        type="datetime-local"
+        value={startsAt}
+        error={fieldErrors.startsAt}
+        hint="You can change this later from the lobby."
+        onChange={(event) => {
+          setStartsAt(event.target.value);
+          setFieldErrors((current) => ({ ...current, startsAt: undefined }));
+        }}
+      />
+
       {liveServers.length > 0 ? (
         <Select
           label="Discord server (optional)"
@@ -209,7 +228,7 @@ export function CreateLobbyForm({
       <Textarea
         label="Note (optional)"
         name="note"
-        placeholder="Start time, rank, comms, anything useful."
+        placeholder="Rank, comms, loadout, anything useful."
         rows={3}
         maxLength={200}
         value={note}

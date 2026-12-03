@@ -29,9 +29,10 @@ automatically. Groups meet up in their guild's Discord server.
 - [x] Guild tabs: Overview, Lobbies, and admin-only Settings
 - [x] Per-guild Discord server list with invite validation
 - [x] Per-guild game list managed from Settings
-- [x] Lobbies: custom squad size, waitlist auto-promotion, host transfer, activity feed
-- [x] Nudge button with server-enforced 2-minute cooldown
-- [ ] Push notifications + in-app inbox (nudges currently log an event)
+- [x] Lobbies: start time, custom squad size, waitlist auto-promotion, host transfer
+- [x] Lobby activity feed, room notifications, and nudge button
+- [x] Closing a lobby or losing its last confirmed player deletes it
+- [ ] Push notifications + in-app inbox (nudges and room notices log events)
 - [ ] PWA install, icons, deployment
 
 ## Local development
@@ -124,7 +125,9 @@ firebase.json               emulator + deploy config
 - Roster mutations are client-side Firestore transactions that move the whole
   `confirmed`/`waiting` maps atomically, plus activity events in the same write.
   Rules validate every transition; waitlist order and host choice are enforced
-  by the transaction. No Cloud Functions are required for v1.
+  by the transaction. Lobbies are deleted when closed or when the last confirmed
+  player leaves. Room notification cooldowns are stored on the guild and enforced
+  by rules. No Cloud Functions are required for v1.
 - Authenticated routes use a thin Server Component `page.tsx` that exports
   `instant = false` and renders a sibling client view (e.g.
   `guilds/page.tsx` → `guilds/guilds-view.tsx`). The `(app)` auth gate renders a

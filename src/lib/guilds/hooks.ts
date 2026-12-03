@@ -30,6 +30,7 @@ function toGuild(snapshot: DocumentSnapshot<DocumentData>): Guild {
     ownerId: data.ownerId as string,
     inviteCode: (data.inviteCode as string) ?? "",
     nudgeCooldownSeconds: (data.nudgeCooldownSeconds as number) ?? 120,
+    noticeCooldownSeconds: (data.noticeCooldownSeconds as number) ?? 120,
     createdAt: data.createdAt ?? null,
     updatedAt: data.updatedAt ?? null,
   };

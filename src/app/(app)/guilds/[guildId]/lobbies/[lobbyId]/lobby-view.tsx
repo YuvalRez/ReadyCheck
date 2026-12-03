@@ -14,23 +14,28 @@ import {
 
 import { EventFeed } from "@/components/lobbies/event-feed";
 import { LobbyRoster } from "@/components/lobbies/lobby-roster";
+import { LobbyStartTime } from "@/components/lobbies/lobby-start-time";
+import { RoomNoticeButton } from "@/components/lobbies/room-notice-button";
 import { useAuth } from "@/components/providers/auth-provider";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { RulesNotice } from "@/components/ui/rules-notice";
 import { Spinner } from "@/components/ui/spinner";
-import { useGuildMembers } from "@/lib/guilds/hooks";
+import { useGuild, useGuildMembers } from "@/lib/guilds/hooks";
 import { isGuildAdmin } from "@/lib/guilds/types";
 import {
   LobbyError,
   closeLobby,
   joinLobby,
   leaveLobby,
+  notifyRoom,
   nudgePlayer,
 } from "@/lib/lobbies/api";
 import {
   useGuildLobby,
   useLobbyEvents,
   useLobbyNudges,
+  useLobbyRoomNotice,
 } from "@/lib/lobbies/hooks";
 import {
   isLobbyFull,
@@ -54,10 +59,16 @@ export function LobbyView({
     lobbyId,
   );
   const nudges = useLobbyNudges(guildId, lobbyId);
+  const roomNotice = useLobbyRoomNotice(guildId, lobbyId);
   const { members } = useGuildMembers(guildId);
+  const { guild } = useGuild(guildId);
 
   const [busy, setBusy] = useState<string | null>(null);
   const [nudgePending, setNudgePending] = useState<string | null>(null);
+  const [noticePending, setNoticePending] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<"leave" | "close" | null>(
+    null,
+  );
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -91,26 +102,30 @@ export function LobbyView({
     }
   }
 
-  async function handleLeave() {
+  function requestLeave() {
     if (!user || !lobby) return;
 
-    const confirmedCount = Object.keys(lobby.confirmed).length;
-
     if (lobby.hostId === user.uid) {
-      const message =
-        confirmedCount <= 1
-          ? "You're the last confirmed player. Leaving closes this lobby. Leave anyway?"
-          : "Leaving will pass host to the longest-waiting confirmed player. Leave anyway?";
-
-      if (!window.confirm(message)) return;
+      setConfirmAction("leave");
+      return;
     }
+
+    void handleLeave();
+  }
+
+  async function handleLeave() {
+    if (!user || !lobby) return;
 
     setActionError(null);
     setNotice(null);
     setBusy("leave");
 
     try {
-      await leaveLobby(user, guildId, lobbyId);
+      const result = await leaveLobby(user, guildId, lobbyId);
+
+      if (result.deleted) {
+        router.push(`/guilds/${guildId}/lobbies`);
+      }
     } catch (leaveError) {
       setActionError(
         leaveError instanceof LobbyError
@@ -122,18 +137,20 @@ export function LobbyView({
     }
   }
 
+  function requestClose() {
+    setConfirmAction("close");
+  }
+
   async function handleClose() {
     if (!user || !lobby) return;
-    if (!window.confirm("Close this lobby? The roster stays visible for reference.")) {
-      return;
-    }
 
     setActionError(null);
     setNotice(null);
     setBusy("close");
 
     try {
-      await closeLobby(user, guildId, lobbyId);
+      await closeLobby(guildId, lobbyId);
+      router.push(`/guilds/${guildId}/lobbies`);
     } catch (closeError) {
       setActionError(
         closeError instanceof LobbyError
@@ -143,6 +160,37 @@ export function LobbyView({
     } finally {
       setBusy(null);
     }
+  }
+
+  async function handleNotifyRoom() {
+    if (!user || !lobby) return;
+
+    setActionError(null);
+    setNotice(null);
+    setNoticePending(true);
+
+    try {
+      await notifyRoom(user, guildId, lobbyId);
+      setNotice("Room notification sent.");
+    } catch (notifyError) {
+      setActionError(
+        notifyError instanceof LobbyError
+          ? notifyError.message
+          : "Could not notify the room.",
+      );
+    } finally {
+      setNoticePending(false);
+    }
+  }
+
+  async function handleConfirm() {
+    if (confirmAction === "leave") {
+      await handleLeave();
+    } else if (confirmAction === "close") {
+      await handleClose();
+    }
+
+    setConfirmAction(null);
   }
 
   async function handleNudge(player: LobbyPlayer) {
@@ -210,6 +258,28 @@ export function LobbyView({
   const full = isLobbyFull(lobby);
   const open = lobby.status === "open";
   const host = lobby.hostId ? lobby.confirmed[lobby.hostId] : null;
+  const confirmedCount = Object.keys(lobby.confirmed).length;
+  const confirmCopy =
+    confirmAction === "close"
+      ? {
+          title: "Close and delete this lobby?",
+          description:
+            "This removes the lobby and its activity for everyone. It cannot be undone.",
+          label: "Delete lobby",
+        }
+      : confirmedCount <= 1
+        ? {
+            title: "Leave and delete this lobby?",
+            description:
+              "You're the last confirmed player. Leaving removes this lobby for everyone.",
+            label: "Leave and delete",
+          }
+        : {
+            title: "Pass host and leave?",
+            description:
+              "Host will move to the longest-waiting confirmed player, and the lobby stays open.",
+            label: "Pass host and leave",
+          };
 
   return (
     <div className="mx-auto w-full max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
@@ -252,7 +322,7 @@ export function LobbyView({
               joined ? (
                 <Button
                   variant="secondary"
-                  onClick={handleLeave}
+                  onClick={requestLeave}
                   loading={busy === "leave"}
                 >
                   <LogOut className="h-4 w-4" />
@@ -267,9 +337,18 @@ export function LobbyView({
             ) : null}
 
             {open && canManage ? (
+              <RoomNoticeButton
+                notice={roomNotice}
+                cooldownSeconds={guild?.noticeCooldownSeconds ?? 120}
+                pending={noticePending}
+                onNotify={handleNotifyRoom}
+              />
+            ) : null}
+
+            {open && canManage ? (
               <Button
                 variant="ghost"
-                onClick={handleClose}
+                onClick={requestClose}
                 loading={busy === "close"}
                 className="text-danger hover:bg-danger/10 hover:text-danger"
               >
@@ -311,6 +390,8 @@ export function LobbyView({
           {lobby.note}
         </p>
       ) : null}
+
+      <LobbyStartTime guildId={guildId} lobby={lobby} canManage={canManage} />
 
       {lobby.serverName && lobby.serverInviteUrl ? (
         <a
@@ -356,6 +437,33 @@ export function LobbyView({
         loading={eventsLoading}
         error={eventsError}
       />
+
+      <Dialog
+        open={confirmAction !== null}
+        onClose={() => {
+          if (busy) return;
+          setConfirmAction(null);
+        }}
+        title={confirmCopy.title}
+        description={confirmCopy.description}
+      >
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button
+            variant="ghost"
+            disabled={Boolean(busy)}
+            onClick={() => setConfirmAction(null)}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="danger"
+            loading={busy === "leave" || busy === "close"}
+            onClick={() => void handleConfirm()}
+          >
+            {confirmCopy.label}
+          </Button>
+        </div>
+      </Dialog>
     </div>
   );
 }

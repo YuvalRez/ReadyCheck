@@ -21,6 +21,7 @@ import {
   type LobbyEvent,
   type LobbyEventType,
   type LobbyNudge,
+  type LobbyRoomNotice,
 } from "./types";
 
 function toEvent(snapshot: DocumentSnapshot<DocumentData>): LobbyEvent {
@@ -182,6 +183,36 @@ export function useLobbyNudges(guildId: string, lobbyId: string) {
   }, [guildId, lobbyId]);
 
   return nudges;
+}
+
+export function useLobbyRoomNotice(guildId: string, lobbyId: string) {
+  const [notice, setNotice] = useState<LobbyRoomNotice | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = onSnapshot(
+      doc(db, "guilds", guildId, "lobbies", lobbyId, "notices", "latest"),
+      (snapshot) => {
+        if (!snapshot.exists()) {
+          setNotice(null);
+          return;
+        }
+
+        const data = snapshot.data();
+
+        setNotice({
+          by: (data.by as string) ?? "",
+          at: (data.at as Timestamp | null) ?? null,
+        });
+      },
+      (snapshotError) => {
+        console.error(`Could not load room notice of ${lobbyId}`, snapshotError);
+      },
+    );
+
+    return unsubscribe;
+  }, [guildId, lobbyId]);
+
+  return notice;
 }
 
 export function useGuildGames(guildId: string) {

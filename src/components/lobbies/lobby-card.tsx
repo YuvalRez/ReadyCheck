@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { ChevronRight, Clock, Server, Users } from "lucide-react";
+import { CalendarClock, ChevronRight, Clock, Server, Users } from "lucide-react";
 
-import { cn, timeAgo } from "@/lib/utils";
+import { cn, formatDateTime, timeAgo } from "@/lib/utils";
 import {
   lobbyConfirmed,
   lobbyWaiting,
@@ -64,6 +64,13 @@ export function LobbyCard({
         {waiting.length > 0 ? (
           <span className="inline-flex items-center gap-1.5 text-amber-300">
             {waiting.length} waiting
+          </span>
+        ) : null}
+
+        {lobby.startsAt ? (
+          <span className="inline-flex items-center gap-1.5 text-accent">
+            <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{formatDateTime(lobby.startsAt)}</span>
           </span>
         ) : null}
 

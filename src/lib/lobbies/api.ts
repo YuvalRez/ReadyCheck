@@ -6,7 +6,8 @@ import {
   doc,
   runTransaction,
   serverTimestamp,
-  type Timestamp,
+  Timestamp,
+  updateDoc,
 } from "firebase/firestore";
 
 import { db } from "@/lib/firebase/client";
@@ -176,6 +177,7 @@ export async function createLobby(
         serverId: values.serverId,
         serverName,
         serverInviteUrl,
+        startsAt: values.startsAt ? Timestamp.fromDate(new Date(values.startsAt)) : null,
         status: "open",
         confirmed: { [user.uid]: host },
         waiting: {},
@@ -194,6 +196,21 @@ export async function createLobby(
   }
 
   return lobbyRef.id;
+}
+
+export async function setLobbyStartTime(
+  guildId: string,
+  lobbyId: string,
+  startsAt: Date | null,
+) {
+  try {
+    await updateDoc(doc(db, "guilds", guildId, "lobbies", lobbyId), {
+      startsAt: startsAt ? Timestamp.fromDate(startsAt) : null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    throw toLobbyError(error, "Could not save the start time.");
+  }
 }
 
 export async function joinLobby(
@@ -296,41 +313,45 @@ export async function leaveLobby(
         waiting[user.uid]?.displayName ??
         actorName;
 
-      transaction.set(
-        doc(events),
-        eventData("left", user.uid, leavingName, user.uid, leavingName),
-      );
-
       if (inWaiting) {
         delete waiting[user.uid];
 
+        transaction.set(
+          doc(events),
+          eventData("left", user.uid, leavingName, user.uid, leavingName),
+        );
         transaction.update(lobbyRef, {
           waiting,
           updatedAt: serverTimestamp(),
         });
 
-        return { left: true };
+        return { left: true, deleted: false };
       }
 
       delete confirmed[user.uid];
 
+      // The last confirmed player leaving ends the lobby. Delete it instead of
+      // keeping an empty husk around.
+      if (Object.keys(confirmed).length === 0) {
+        transaction.delete(lobbyRef);
+        return { left: true, deleted: true };
+      }
+
+      transaction.set(
+        doc(events),
+        eventData("left", user.uid, leavingName, user.uid, leavingName),
+      );
+
       const wasHost = data.hostId === user.uid;
-      const noConfirmedLeft = Object.keys(confirmed).length === 0;
       let nextHostId = (data.hostId as string | null) ?? null;
-      let closed = false;
 
       if (wasHost) {
-        if (noConfirmedLeft) {
-          closed = true;
-          nextHostId = null;
-        } else {
-          nextHostId = oldestEntry(confirmed)?.[0] ?? null;
-        }
+        nextHostId = oldestEntry(confirmed)?.[0] ?? null;
       }
 
       let promoted: [string, RawPlayer] | null = null;
 
-      if (!closed && Object.keys(waiting).length > 0) {
+      if (Object.keys(waiting).length > 0) {
         promoted = oldestEntry(waiting);
 
         if (promoted) {
@@ -365,68 +386,25 @@ export async function leaveLobby(
         );
       }
 
-      if (closed) {
-        transaction.set(
-          doc(events),
-          eventData(
-            "closed",
-            user.uid,
-            leavingName,
-            null,
-            null,
-            "The host left and no confirmed players remained.",
-          ),
-        );
-      }
-
       transaction.update(lobbyRef, {
         confirmed,
         waiting,
         hostId: nextHostId,
-        status: closed ? "closed" : "open",
-        closedAt: closed ? serverTimestamp() : ((data.closedAt as Timestamp | null) ?? null),
         updatedAt: serverTimestamp(),
       });
 
-      return { left: true, closed };
+      return { left: true, deleted: false };
     });
   } catch (error) {
     throw toLobbyError(error, "Could not leave that lobby.");
   }
 }
 
-export async function closeLobby(
-  user: User,
-  guildId: string,
-  lobbyId: string,
-) {
-  const lobbyRef = doc(db, "guilds", guildId, "lobbies", lobbyId);
-  const eventRef = doc(
-    collection(db, "guilds", guildId, "lobbies", lobbyId, "events"),
-  );
-  const actorName = displayNameFor(user);
-
+export async function closeLobby(guildId: string, lobbyId: string) {
   try {
-    await runTransaction(db, async (transaction) => {
-      const lobbySnap = await transaction.get(lobbyRef);
-
-      if (!lobbySnap.exists()) {
-        throw new LobbyError("That lobby no longer exists.");
-      }
-
-      if (lobbySnap.data().status === "closed") return;
-
-      transaction.update(lobbyRef, {
-        status: "closed",
-        closedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      transaction.set(
-        eventRef,
-        eventData("closed", user.uid, actorName),
-      );
-    });
+    // Closed lobbies are removed outright. Subcollection documents are left
+    // behind by Firestore, but they are unreachable once the lobby is gone.
+    await deleteDoc(doc(db, "guilds", guildId, "lobbies", lobbyId));
   } catch (error) {
     if (isPermissionDenied(error)) {
       throw new LobbyError("Only the host or a guild admin can close this lobby.");
@@ -508,5 +486,76 @@ export async function nudgePlayer(
     }
 
     throw toLobbyError(error, "Could not nudge that player.");
+  }
+}
+
+export async function notifyRoom(
+  user: User,
+  guildId: string,
+  lobbyId: string,
+) {
+  const lobbyRef = doc(db, "guilds", guildId, "lobbies", lobbyId);
+  const guildRef = doc(db, "guilds", guildId);
+  const noticeRef = doc(
+    db,
+    "guilds",
+    guildId,
+    "lobbies",
+    lobbyId,
+    "notices",
+    "latest",
+  );
+  const eventRef = doc(
+    collection(db, "guilds", guildId, "lobbies", lobbyId, "events"),
+  );
+  const actorName = displayNameFor(user);
+
+  try {
+    await runTransaction(db, async (transaction) => {
+      const lobbySnap = await transaction.get(lobbyRef);
+      const guildSnap = await transaction.get(guildRef);
+      const noticeSnap = await transaction.get(noticeRef);
+
+      if (!lobbySnap.exists()) {
+        throw new LobbyError("That lobby no longer exists.");
+      }
+
+      const lobby = lobbyFromData(lobbySnap.id, lobbySnap.data());
+
+      if (lobby.status !== "open") {
+        throw new LobbyError("This lobby is already closed.");
+      }
+
+      const cooldownSeconds =
+        (guildSnap.data()?.noticeCooldownSeconds as number | undefined) ?? 120;
+      const lastNotifiedAt = noticeSnap.data()?.at as Timestamp | null;
+      const remaining = lastNotifiedAt
+        ? lastNotifiedAt.toMillis() + cooldownSeconds * 1000 - Date.now()
+        : 0;
+
+      if (remaining > 0) {
+        throw new LobbyError(
+          `Wait ${Math.ceil(remaining / 1000)}s before notifying the room again.`,
+        );
+      }
+
+      transaction.set(noticeRef, {
+        by: user.uid,
+        at: serverTimestamp(),
+      });
+
+      transaction.set(
+        eventRef,
+        eventData("notified", user.uid, actorName),
+      );
+    });
+  } catch (error) {
+    if (isPermissionDenied(error)) {
+      throw new LobbyError(
+        "Only the host or a guild admin can notify the room, and only after the cooldown.",
+      );
+    }
+
+    throw toLobbyError(error, "Could not notify the room.");
   }
 }

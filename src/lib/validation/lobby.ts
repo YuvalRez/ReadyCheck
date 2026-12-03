@@ -31,6 +31,14 @@ export const lobbySlotCountSchema = z.coerce
   .min(MIN_LOBBY_SLOTS)
   .max(MAX_LOBBY_SLOTS);
 
+export const lobbyStartTimeSchema = z
+  .string()
+  .trim()
+  .nullable()
+  .refine((value) => !value || !Number.isNaN(new Date(value).getTime()), {
+    message: "Pick a valid date and time",
+  });
+
 export const createLobbySchema = z.object({
   gameId: lobbyGameIdSchema,
   gameName: z.string().trim().min(1).max(48),
@@ -38,6 +46,7 @@ export const createLobbySchema = z.object({
   note: lobbyNoteSchema,
   slotCount: lobbySlotCountSchema,
   serverId: z.string().trim().min(1).nullable(),
+  startsAt: lobbyStartTimeSchema,
 });
 
 export type CreateLobbyValues = z.infer<typeof createLobbySchema>;

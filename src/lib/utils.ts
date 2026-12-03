@@ -26,6 +26,27 @@ export function timeAgo(value: Timestamp | null | undefined, now = Date.now()) {
   return value.toDate().toLocaleDateString();
 }
 
+export function formatDateTime(value: Timestamp | null | undefined) {
+  if (!value) return "Not set";
+
+  return value.toDate().toLocaleString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+export function datetimeLocalValue(value: Timestamp | null | undefined) {
+  if (!value) return "";
+
+  const date = value.toDate();
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+
+  return local.toISOString().slice(0, 16);
+}
+
 export function initials(name: string | null | undefined) {
   const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
 

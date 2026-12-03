@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { GuildError, updateGuild } from "@/lib/guilds/api";
 import type { Guild } from "@/lib/guilds/types";
-import { createGuildSchema } from "@/lib/validation/guild";
+import { guildSettingsSchema } from "@/lib/validation/guild";
 
 export function GuildSettingsForm({
   guild,
@@ -18,9 +18,13 @@ export function GuildSettingsForm({
 }) {
   const [name, setName] = useState(guild.name);
   const [description, setDescription] = useState(guild.description ?? "");
+  const [noticeCooldownSeconds, setNoticeCooldownSeconds] = useState(
+    String(guild.noticeCooldownSeconds),
+  );
   const [fieldErrors, setFieldErrors] = useState<{
     name?: string;
     description?: string;
+    noticeCooldownSeconds?: string;
   }>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -29,13 +33,22 @@ export function GuildSettingsForm({
     event.preventDefault();
     setFormError(null);
 
-    const parsed = createGuildSchema.safeParse({ name, description });
+    const parsed = guildSettingsSchema.safeParse({
+      name,
+      description,
+      noticeCooldownSeconds,
+    });
 
     if (!parsed.success) {
       const errors: typeof fieldErrors = {};
       for (const issue of parsed.error.issues) {
         const key = issue.path[0];
-        if ((key === "name" || key === "description") && !errors[key]) {
+        if (
+          (key === "name" ||
+            key === "description" ||
+            key === "noticeCooldownSeconds") &&
+          !errors[key]
+        ) {
           errors[key] = issue.message;
         }
       }
@@ -95,6 +108,26 @@ export function GuildSettingsForm({
           setFieldErrors((current) => ({
             ...current,
             description: undefined,
+          }));
+        }}
+      />
+
+      <Input
+        label="Room notification cooldown"
+        name="noticeCooldownSeconds"
+        type="number"
+        inputMode="numeric"
+        min={30}
+        max={3600}
+        step={1}
+        value={noticeCooldownSeconds}
+        error={fieldErrors.noticeCooldownSeconds}
+        hint="Seconds between room notifications. Between 30 and 3600."
+        onChange={(event) => {
+          setNoticeCooldownSeconds(event.target.value);
+          setFieldErrors((current) => ({
+            ...current,
+            noticeCooldownSeconds: undefined,
           }));
         }}
       />

@@ -82,15 +82,16 @@ export function GuildSettingsView({ guildId }: { guildId: string }) {
       <header className="mt-5">
         <h1 className="text-3xl font-semibold tracking-tight">Settings</h1>
         <p className="mt-1.5 max-w-xl text-sm text-muted">
-          Manage this guild&apos;s details, invite code, Discord servers, and
-          games.
+          Manage this guild&apos;s details, notifications, invite code, Discord
+          servers, and games.
         </p>
       </header>
 
       <section className="mt-6 rounded-2xl border border-border bg-surface/70 p-5">
-        <h2 className="text-sm font-medium">Guild details</h2>
+        <h2 className="text-sm font-medium">Guild details and notifications</h2>
         <p className="text-xs text-muted">
-          Shown on the guild overview and in the guild list.
+          The name and description appear on the guild overview. The cooldown
+          controls how often hosts can resend a room notification.
         </p>
 
         <div className="mt-4">

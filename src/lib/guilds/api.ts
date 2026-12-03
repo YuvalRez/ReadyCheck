@@ -59,6 +59,7 @@ export async function createGuild(user: User, input: CreateGuildInput) {
         ownerId: user.uid,
         inviteCode,
         nudgeCooldownSeconds: 120,
+        noticeCooldownSeconds: 120,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -184,11 +185,16 @@ export async function rotateInviteCode(guildId: string, userId: string) {
 
 export async function updateGuild(
   guildId: string,
-  input: { name: string; description?: string },
+  input: {
+    name: string;
+    description?: string;
+    noticeCooldownSeconds: number;
+  },
 ) {
   await updateDoc(doc(db, "guilds", guildId), {
     name: input.name.trim(),
     description: input.description?.trim() || null,
+    noticeCooldownSeconds: input.noticeCooldownSeconds,
     updatedAt: serverTimestamp(),
   });
 }

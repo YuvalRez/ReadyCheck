@@ -9,6 +9,7 @@ export type Guild = {
   ownerId: string;
   inviteCode: string;
   nudgeCooldownSeconds: number;
+  noticeCooldownSeconds: number;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 };

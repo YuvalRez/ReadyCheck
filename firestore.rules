@@ -137,6 +137,7 @@ service cloud.firestore {
         && after.serverId == before.serverId
         && after.serverName == before.serverName
         && after.serverInviteUrl == before.serverInviteUrl
+        && after.get('startsAt', null) == before.get('startsAt', null)
         && after.createdAt == before.createdAt;
     }
 
@@ -276,20 +277,23 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly([
           'name', 'description', 'ownerId', 'inviteCode',
-          'nudgeCooldownSeconds', 'createdAt', 'updatedAt'
+          'nudgeCooldownSeconds', 'noticeCooldownSeconds',
+          'createdAt', 'updatedAt'
         ])
         && request.resource.data.ownerId == uid()
         && validName(request.resource.data.name)
         && validDescription(request.resource.data.description)
         && validInviteCode(request.resource.data.inviteCode)
         && request.resource.data.nudgeCooldownSeconds == 120
+        && request.resource.data.noticeCooldownSeconds == 120
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
 
       allow update: if isAdmin(guildId)
         && request.resource.data.keys().hasOnly([
           'name', 'description', 'ownerId', 'inviteCode',
-          'nudgeCooldownSeconds', 'createdAt', 'updatedAt'
+          'nudgeCooldownSeconds', 'noticeCooldownSeconds',
+          'createdAt', 'updatedAt'
         ])
         && request.resource.data.ownerId == resource.data.ownerId
         && request.resource.data.createdAt == resource.data.createdAt
@@ -298,6 +302,9 @@ service cloud.firestore {
         && validInviteCode(request.resource.data.inviteCode)
         && request.resource.data.nudgeCooldownSeconds is int
         && request.resource.data.nudgeCooldownSeconds >= 30
+        && request.resource.data.get('noticeCooldownSeconds', 120) is int
+        && request.resource.data.get('noticeCooldownSeconds', 120) >= 30
+        && request.resource.data.get('noticeCooldownSeconds', 120) <= 3600
         && request.resource.data.updatedAt == request.time;
 
       // Deleting a guild would orphan its subcollections; not supported in v1.
@@ -431,11 +438,13 @@ service cloud.firestore {
         allow create: if isMember(guildId)
           && request.resource.data.keys().hasOnly([
             'hostId', 'gameId', 'gameName', 'mode', 'note', 'slotCount',
-            'serverId', 'serverName', 'serverInviteUrl', 'status',
+            'serverId', 'serverName', 'serverInviteUrl', 'startsAt', 'status',
             'confirmed', 'waiting', 'createdAt', 'updatedAt', 'closedAt'
           ])
           && request.resource.data.hostId == uid()
           && request.resource.data.status == 'open'
+          && (request.resource.data.startsAt == null
+              || request.resource.data.startsAt is timestamp)
           && request.resource.data.gameId is string
           && request.resource.data.gameId.size() >= 1
           && request.resource.data.gameId.size() <= 80
@@ -540,6 +549,22 @@ service cloud.firestore {
           && request.resource.data.closedAt == request.time
           && lobbyIdentityUnchanged(resource.data, request.resource.data);
 
+        // The host or an admin sets or changes when the game starts.
+        allow update: if isMember(guildId)
+          && resource.data.status == 'open'
+          && (resource.data.hostId == uid() || isAdmin(guildId))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'startsAt', 'updatedAt'
+          ])
+          && (request.resource.data.startsAt == null
+              || request.resource.data.startsAt is timestamp)
+          && request.resource.data.updatedAt == request.time;
+
+        // A lobby is deleted when it is closed or when its last confirmed
+        // player leaves. The host does the former and the latter in one step.
+        allow delete: if isMember(guildId)
+          && (isAdmin(guildId) || resource.data.hostId == uid());
+
         // A Discord server was removed. Admins clear the copy stored on the
         // lobby; everything else stays put.
         allow update: if isAdmin(guildId)
@@ -558,7 +583,9 @@ service cloud.firestore {
           && request.resource.data.gameName == resource.data.gameName
           && request.resource.data.mode == resource.data.mode
           && request.resource.data.note == resource.data.note
-          && request.resource.data.slotCount == resource.data.slotCount;
+          && request.resource.data.slotCount == resource.data.slotCount
+          && request.resource.data.get('startsAt', null)
+             == resource.data.get('startsAt', null);
 
         // -----------------------------------------------------------------
         // Read-only activity feed that replaces chat.
@@ -573,7 +600,7 @@ service cloud.firestore {
             ])
             && request.resource.data.type in [
               'joined', 'left', 'promoted', 'hostChanged',
-              'closed', 'serverRemoved', 'nudged'
+              'closed', 'serverRemoved', 'nudged', 'notified'
             ]
             && request.resource.data.actorId == uid()
             && request.resource.data.actorName is string
@@ -591,6 +618,38 @@ service cloud.firestore {
             && request.resource.data.createdAt == request.time;
 
           allow update, delete: if false;
+        }
+
+        // -----------------------------------------------------------------
+        // Room notifications. One document holds the last send time so the
+        // guild's adjustable cooldown is enforced by rules, not just the UI.
+        // -----------------------------------------------------------------
+        match /notices/{noticeId} {
+          allow get, list: if isMember(guildId);
+
+          allow create: if isMember(guildId)
+            && noticeId == 'latest'
+            && (isAdmin(guildId)
+                || get(lobbyRef(guildId, lobbyId)).data.hostId == uid())
+            && get(lobbyRef(guildId, lobbyId)).data.status == 'open'
+            && request.resource.data.keys().hasOnly(['by', 'at'])
+            && request.resource.data.by == uid()
+            && request.resource.data.at == request.time;
+
+          allow update: if isMember(guildId)
+            && noticeId == 'latest'
+            && (isAdmin(guildId)
+                || get(lobbyRef(guildId, lobbyId)).data.hostId == uid())
+            && get(lobbyRef(guildId, lobbyId)).data.status == 'open'
+            && request.resource.data.keys().hasOnly(['by', 'at'])
+            && request.resource.data.by == uid()
+            && request.resource.data.at == request.time
+            && request.time >= resource.data.at + duration.value(
+                 get(guildRef(guildId)).data.get('noticeCooldownSeconds', 120),
+                 's'
+               );
+
+          allow delete: if false;
         }
 
         // -----------------------------------------------------------------

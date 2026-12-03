@@ -27,6 +27,7 @@ export type Lobby = {
   serverId: string | null;
   serverName: string | null;
   serverInviteUrl: string | null;
+  startsAt: Timestamp | null;
   status: LobbyStatus;
   confirmed: Record<string, LobbyPlayer>;
   waiting: Record<string, LobbyPlayer>;
@@ -42,7 +43,8 @@ export type LobbyEventType =
   | "hostChanged"
   | "closed"
   | "serverRemoved"
-  | "nudged";
+  | "nudged"
+  | "notified";
 
 export type LobbyEvent = {
   id: string;
@@ -57,6 +59,11 @@ export type LobbyEvent = {
 
 export type LobbyNudge = {
   targetId: string;
+  by: string;
+  at: Timestamp | null;
+};
+
+export type LobbyRoomNotice = {
   by: string;
   at: Timestamp | null;
 };
@@ -107,6 +114,7 @@ export function lobbyFromData(
     serverId: (data?.serverId as string | null) ?? null,
     serverName: (data?.serverName as string | null) ?? null,
     serverInviteUrl: (data?.serverInviteUrl as string | null) ?? null,
+    startsAt: (data?.startsAt as Timestamp | null) ?? null,
     status: (data?.status as LobbyStatus) ?? "open",
     confirmed: toPlayers(data?.confirmed),
     waiting: toPlayers(data?.waiting),
@@ -158,6 +166,22 @@ export function canManageLobby(
 export function nudgeCooldownEndsAt(nudge: LobbyNudge | undefined) {
   if (!nudge?.at) return 0;
   return nudge.at.toMillis() + NUDGE_COOLDOWN_SECONDS * 1000;
+}
+
+export function roomNoticeCooldownEndsAt(
+  notice: LobbyRoomNotice | null,
+  cooldownSeconds: number,
+) {
+  if (!notice?.at) return 0;
+  return notice.at.toMillis() + cooldownSeconds * 1000;
+}
+
+export function isRoomNoticeOnCooldown(
+  notice: LobbyRoomNotice | null,
+  cooldownSeconds: number,
+  now = Date.now(),
+) {
+  return roomNoticeCooldownEndsAt(notice, cooldownSeconds) > now;
 }
 
 export function isNudgeOnCooldown(nudge: LobbyNudge | undefined, now = Date.now()) {

@@ -18,6 +18,14 @@ export const createGuildSchema = z.object({
   description: guildDescriptionSchema,
 });
 
+export const guildSettingsSchema = createGuildSchema.extend({
+  noticeCooldownSeconds: z.coerce
+    .number()
+    .int()
+    .min(30, "Use at least 30 seconds")
+    .max(3600, "Use 3600 seconds or fewer"),
+});
+
 export const inviteCodeSchema = z
   .string()
   .trim()

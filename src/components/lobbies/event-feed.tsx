@@ -4,6 +4,7 @@ import {
   Crown,
   LogIn,
   LogOut,
+  Megaphone,
   ServerOff,
   X,
 } from "lucide-react";
@@ -20,6 +21,7 @@ const ICONS: Record<LobbyEventType, React.ReactNode> = {
   closed: <X className="h-3.5 w-3.5" />,
   serverRemoved: <ServerOff className="h-3.5 w-3.5 text-danger" />,
   nudged: <Bell className="h-3.5 w-3.5 text-primary" />,
+  notified: <Megaphone className="h-3.5 w-3.5 text-primary" />,
 };
 
 function describe(event: LobbyEvent) {
@@ -42,6 +44,8 @@ function describe(event: LobbyEvent) {
         : "Discord link removed";
     case "nudged":
       return `${event.actorName} nudged ${event.targetName ?? "a player"}`;
+    case "notified":
+      return `${event.actorName} sent a room notification`;
     default:
       return "Lobby updated";
   }
@@ -61,7 +65,8 @@ export function EventFeed({
       <div>
         <h2 className="text-sm font-medium">Activity</h2>
         <p className="text-xs text-muted">
-          Joins, leaves, promotions, and nudges. No chat, no noise.
+          Joins, leaves, promotions, nudges, and room notifications. No chat,
+          no noise.
         </p>
       </div>
 
