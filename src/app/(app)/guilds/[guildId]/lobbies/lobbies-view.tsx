@@ -2,16 +2,21 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Swords } from "lucide-react";
+import { Plus, Swords, Trash2 } from "lucide-react";
 
 import { GuildTabs } from "@/components/guilds/guild-tabs";
 import { CreateLobbyForm } from "@/components/lobbies/create-lobby-form";
 import { LobbyCard } from "@/components/lobbies/lobby-card";
+import { useAuth } from "@/components/providers/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { RulesNotice } from "@/components/ui/rules-notice";
 import { Spinner } from "@/components/ui/spinner";
+import { useGuildMembers } from "@/lib/guilds/hooks";
+import { isGuildAdmin } from "@/lib/guilds/types";
+import { LobbyError, closeLobby } from "@/lib/lobbies/api";
 import { useGuildLobbies } from "@/lib/lobbies/hooks";
+import type { Lobby } from "@/lib/lobbies/types";
 
 export function LobbiesView({
   guildId,
@@ -21,11 +26,43 @@ export function LobbiesView({
   initialCreating?: boolean;
 }) {
   const router = useRouter();
+  const { user } = useAuth();
   const { lobbies, loading, error } = useGuildLobbies(guildId);
+  const { members } = useGuildMembers(guildId);
   const [creating, setCreating] = useState(initialCreating);
+  const [pendingDelete, setPendingDelete] = useState<Lobby | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  const me = members.find((member) => member.id === user?.uid) ?? null;
+  const canDelete = isGuildAdmin(me?.role);
   const open = lobbies.filter((lobby) => lobby.status === "open");
   const closed = lobbies.filter((lobby) => lobby.status === "closed");
+
+  function requestDelete(lobby: Lobby) {
+    setDeleteError(null);
+    setPendingDelete(lobby);
+  }
+
+  async function handleDelete() {
+    if (!pendingDelete) return;
+
+    setDeleteError(null);
+    setDeleting(true);
+
+    try {
+      await closeLobby(guildId, pendingDelete.id);
+      setPendingDelete(null);
+    } catch (deleteFailure) {
+      setDeleteError(
+        deleteFailure instanceof LobbyError
+          ? deleteFailure.message
+          : "Could not delete that lobby.",
+      );
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   return (
     <div className="mx-auto w-full max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
@@ -75,7 +112,11 @@ export function LobbiesView({
         <ul className="mt-8 grid gap-3 sm:grid-cols-2">
           {open.map((lobby) => (
             <li key={lobby.id}>
-              <LobbyCard guildId={guildId} lobby={lobby} />
+              <LobbyCard
+                guildId={guildId}
+                lobby={lobby}
+                onDelete={canDelete ? requestDelete : undefined}
+              />
             </li>
           ))}
         </ul>
@@ -89,7 +130,11 @@ export function LobbiesView({
           <ul className="mt-3 grid gap-3 sm:grid-cols-2">
             {closed.map((lobby) => (
               <li key={lobby.id}>
-                <LobbyCard guildId={guildId} lobby={lobby} />
+                <LobbyCard
+                  guildId={guildId}
+                  lobby={lobby}
+                  onDelete={canDelete ? requestDelete : undefined}
+                />
               </li>
             ))}
           </ul>
@@ -109,6 +154,51 @@ export function LobbiesView({
             router.push(`/guilds/${guildId}/lobbies/${lobbyId}`);
           }}
         />
+      </Dialog>
+
+      <Dialog
+        open={pendingDelete !== null}
+        onClose={() => {
+          if (deleting) return;
+          setPendingDelete(null);
+          setDeleteError(null);
+        }}
+        title="Delete this lobby?"
+        description={
+          pendingDelete
+            ? `${pendingDelete.gameName} · ${pendingDelete.mode}. This removes the lobby for everyone and cannot be undone.`
+            : undefined
+        }
+      >
+        {deleteError ? (
+          <p
+            role="alert"
+            className="mb-4 rounded-xl border border-danger/30 bg-danger/10 px-3.5 py-2.5 text-sm text-danger"
+          >
+            {deleteError}
+          </p>
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button
+            variant="ghost"
+            disabled={deleting}
+            onClick={() => {
+              setPendingDelete(null);
+              setDeleteError(null);
+            }}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="danger"
+            loading={deleting}
+            onClick={() => void handleDelete()}
+          >
+            <Trash2 className="h-4 w-4" />
+            Delete lobby
+          </Button>
+        </div>
       </Dialog>
     </div>
   );
