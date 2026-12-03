@@ -77,7 +77,7 @@ service cloud.firestore {
 
     function validServerIcon(icon) {
       return icon == null
-        || (icon is string && icon.matches('^https://cdn[.]discordapp[.]com/icons/'));
+        || (icon is string && icon.matches('https://cdn[.]discordapp[.]com/icons/.*'));
     }
 
     function validServerName(name) {
