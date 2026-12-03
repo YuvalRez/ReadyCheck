@@ -106,7 +106,7 @@ export function DiscordServers({
           </p>
         </div>
 
-        {canManage ? (
+        {canManage && !error ? (
           <div className="flex flex-wrap items-center gap-1">
             {servers.length > 0 ? (
               <Button
@@ -138,9 +138,22 @@ export function DiscordServers({
       ) : null}
 
       {error ? (
-        <p className="mt-3 rounded-xl border border-danger/30 bg-danger/10 px-3.5 py-2.5 text-sm text-danger">
-          {error}
-        </p>
+        <div
+          role="alert"
+          className="mt-3 rounded-2xl border border-danger/30 bg-danger/10 px-5 py-4"
+        >
+          <p className="text-sm font-medium text-danger">
+            Can&apos;t load the Discord servers
+          </p>
+          <p className="mt-1 text-sm text-muted">
+            Firestore is denying reads, which almost always means the deployed
+            rules are out of date. Publish the current{" "}
+            <code className="rounded bg-surface-2 px-1 py-0.5 text-xs">
+              firestore.rules
+            </code>{" "}
+            to this project, then reload this page.
+          </p>
+        </div>
       ) : loading ? (
         <div className="mt-3 flex items-center gap-2 text-sm text-muted">
           <Spinner className="h-4 w-4" />

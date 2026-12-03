@@ -66,7 +66,7 @@ export async function addGuildServer(
     throw new DiscordInviteError(
       "unreachable",
       code.includes("permission-denied")
-        ? "Only owners and admins can add servers."
+        ? "Firestore denied the save. If you are an owner or admin, the deployed rules are probably out of date — republish firestore.rules."
         : "Could not save that server. Please try again.",
     );
   }
