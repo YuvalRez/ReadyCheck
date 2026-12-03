@@ -4,35 +4,27 @@ import { useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
-  Check,
-  Copy,
   Crown,
-  Pencil,
-  RefreshCw,
   ShieldCheck,
   Trash2,
   UserMinus,
 } from "lucide-react";
 
-import { DiscordServers } from "@/components/guilds/discord-servers";
-import { GuildSettingsForm } from "@/components/guilds/guild-settings-form";
-import { GuildLobbies } from "@/components/lobbies/guild-lobbies";
+import { GuildInviteCode } from "@/components/guilds/guild-invite-code";
+import { GuildTabs } from "@/components/guilds/guild-tabs";
 import { useAuth } from "@/components/providers/auth-provider";
 import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import {
   GuildError,
   leaveGuild,
   removeMember,
-  rotateInviteCode,
   setMemberRole,
 } from "@/lib/guilds/api";
 import { useGuild, useGuildMembers } from "@/lib/guilds/hooks";
 import {
   ROLE_LABEL,
   canKick,
-  isGuildAdmin,
   type GuildRole,
 } from "@/lib/guilds/types";
 import { initials } from "@/lib/utils";
@@ -45,42 +37,9 @@ export function GuildView({ guildId }: { guildId: string }) {
 
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [editing, setEditing] = useState(false);
 
   const me = members.find((member) => member.id === user?.uid) ?? null;
   const myRole: GuildRole | null = me?.role ?? null;
-
-  async function handleCopy() {
-    if (!guild) return;
-
-    try {
-      await navigator.clipboard.writeText(guild.inviteCode);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      setActionError("Could not copy the code. Select it manually.");
-    }
-  }
-
-  async function handleRotate() {
-    if (!user) return;
-
-    setActionError(null);
-    setBusyAction("rotate");
-
-    try {
-      await rotateInviteCode(guildId, user.uid);
-    } catch (rotateError) {
-      setActionError(
-        rotateError instanceof GuildError
-          ? rotateError.message
-          : "Could not rotate the invite code.",
-      );
-    } finally {
-      setBusyAction(null);
-    }
-  }
 
   async function handleRoleChange(memberId: string, role: "admin" | "member") {
     setActionError(null);
@@ -167,8 +126,6 @@ export function GuildView({ guildId }: { guildId: string }) {
     );
   }
 
-  const admin = isGuildAdmin(myRole);
-
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
       <Link
@@ -190,42 +147,22 @@ export function GuildView({ guildId }: { guildId: string }) {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1">
-            {admin ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setEditing(true)}
-              >
-                <Pencil className="h-4 w-4" />
-                Edit details
-              </Button>
-            ) : null}
-
-            {myRole && myRole !== "owner" ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={handleLeave}
-                loading={busyAction === "leave"}
-                className="text-danger hover:bg-danger/10 hover:text-danger"
-              >
-                <UserMinus className="h-4 w-4" />
-                Leave
-              </Button>
-            ) : null}
-          </div>
+          {myRole && myRole !== "owner" ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleLeave}
+              loading={busyAction === "leave"}
+              className="text-danger hover:bg-danger/10 hover:text-danger"
+            >
+              <UserMinus className="h-4 w-4" />
+              Leave
+            </Button>
+          ) : null}
         </div>
       </header>
 
-      <Dialog
-        open={editing}
-        onClose={() => setEditing(false)}
-        title="Guild details"
-        description="Owners and admins can change the name and description."
-      >
-        <GuildSettingsForm guild={guild} onSaved={() => setEditing(false)} />
-      </Dialog>
+      <GuildTabs guildId={guildId} className="mt-5" />
 
       {actionError ? (
         <p
@@ -236,47 +173,9 @@ export function GuildView({ guildId }: { guildId: string }) {
         </p>
       ) : null}
 
-      {admin ? (
-        <section className="mt-6 rounded-2xl border border-border bg-surface/70 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-medium">Invite code</h2>
-              <p className="text-xs text-muted">
-                Anyone with this code can join. Rotate it to revoke the old one.
-              </p>
-            </div>
-
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={handleRotate}
-              loading={busyAction === "rotate"}
-            >
-              <RefreshCw className="h-4 w-4" />
-              Rotate
-            </Button>
-          </div>
-
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <code className="rounded-xl border border-border bg-background px-4 py-2.5 font-mono text-lg tracking-[0.35em] text-foreground">
-              {guild.inviteCode}
-            </code>
-
-            <Button variant="ghost" size="sm" onClick={handleCopy}>
-              {copied ? (
-                <Check className="h-4 w-4 text-accent" />
-              ) : (
-                <Copy className="h-4 w-4" />
-              )}
-              {copied ? "Copied" : "Copy"}
-            </Button>
-          </div>
-        </section>
-      ) : null}
-
-      <DiscordServers guildId={guildId} canManage={admin} />
-
-      <GuildLobbies guildId={guildId} />
+      <div className="mt-6">
+        <GuildInviteCode guild={guild} />
+      </div>
 
       <section className="mt-6">
         <div className="flex items-center justify-between gap-3">

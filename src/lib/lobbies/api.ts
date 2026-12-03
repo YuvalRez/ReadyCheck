@@ -2,6 +2,7 @@ import type { User } from "firebase/auth";
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
   runTransaction,
   serverTimestamp,
@@ -105,6 +106,14 @@ export async function createGuildGame(
     return { id: ref.id, name: trimmed };
   } catch (error) {
     throw toLobbyError(error, "Could not save that game.");
+  }
+}
+
+export async function deleteGuildGame(guildId: string, gameId: string) {
+  try {
+    await deleteDoc(doc(db, "guilds", guildId, "games", gameId));
+  } catch (error) {
+    throw toLobbyError(error, "Could not remove that game.");
   }
 }
 

@@ -82,35 +82,3 @@ export function LobbyCard({
     </Link>
   );
 }
-
-export function LobbyRow({
-  guildId,
-  lobby,
-}: {
-  guildId: string;
-  lobby: Lobby;
-}) {
-  const confirmed = lobbyConfirmed(lobby);
-  const waiting = lobbyWaiting(lobby);
-
-  return (
-    <Link
-      href={`/guilds/${guildId}/lobbies/${lobby.id}`}
-      className="flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-background/40 px-3.5 py-2.5 transition-colors hover:border-primary/50 hover:bg-surface-2"
-    >
-      <div className="min-w-0">
-        <p className="truncate text-sm font-medium">
-          {lobby.gameName}
-          <span className="ml-1.5 font-normal text-muted">{lobby.mode}</span>
-        </p>
-        <p className="truncate text-xs text-muted">
-          {confirmed.length}/{lobby.slotCount} confirmed
-          {waiting.length > 0 ? ` · ${waiting.length} waiting` : ""}
-          {lobby.serverName ? ` · ${lobby.serverName}` : ""}
-        </p>
-      </div>
-
-      <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
-    </Link>
-  );
-}

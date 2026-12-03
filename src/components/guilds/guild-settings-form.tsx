@@ -73,7 +73,6 @@ export function GuildSettingsForm({
         name="name"
         placeholder="e.g. Late Night Queue"
         maxLength={48}
-        autoFocus
         value={name}
         error={fieldErrors.name}
         onChange={(event) => {

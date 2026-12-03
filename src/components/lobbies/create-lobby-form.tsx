@@ -1,38 +1,23 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
+import { Swords } from "lucide-react";
 
 import { useAuth } from "@/components/providers/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { RulesNotice } from "@/components/ui/rules-notice";
 import { Select } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  LobbyError,
-  createGuildGame,
-  createLobby,
-} from "@/lib/lobbies/api";
 import { useGuildServers } from "@/lib/guilds/hooks";
-import { GAME_CATALOG } from "@/lib/lobbies/games";
+import { LobbyError, createLobby } from "@/lib/lobbies/api";
 import { useGuildGames } from "@/lib/lobbies/hooks";
-import {
-  MAX_LOBBY_SLOTS,
-  MIN_LOBBY_SLOTS,
-} from "@/lib/lobbies/types";
-import {
-  createLobbySchema,
-  customGameNameSchema,
-} from "@/lib/validation/lobby";
-
-const CUSTOM_GAME = "__custom__";
-const SLOT_OPTIONS = Array.from(
-  { length: MAX_LOBBY_SLOTS - MIN_LOBBY_SLOTS + 1 },
-  (_, index) => MIN_LOBBY_SLOTS + index,
-);
+import { MAX_LOBBY_SLOTS, MIN_LOBBY_SLOTS } from "@/lib/lobbies/types";
+import { createLobbySchema } from "@/lib/validation/lobby";
 
 type FieldErrors = {
-  game?: string;
-  customGame?: string;
   mode?: string;
   note?: string;
   slotCount?: string;
@@ -46,13 +31,11 @@ export function CreateLobbyForm({
   onCreated?: (lobbyId: string) => void;
 }) {
   const { user } = useAuth();
-  const { games } = useGuildGames(guildId);
+  const { games, loading: gamesLoading, error: gamesError } =
+    useGuildGames(guildId);
   const { servers, loading: serversLoading } = useGuildServers(guildId);
 
-  const [gameSelection, setGameSelection] = useState(
-    GAME_CATALOG[0]?.id ?? CUSTOM_GAME,
-  );
-  const [customGame, setCustomGame] = useState("");
+  const [gameId, setGameId] = useState<string | null>(null);
   const [mode, setMode] = useState("");
   const [note, setNote] = useState("");
   const [slotCount, setSlotCount] = useState("5");
@@ -61,6 +44,11 @@ export function CreateLobbyForm({
   const [formError, setFormError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
+  // Default to the first game and fall back if the selected one disappears.
+  const selectedGameId =
+    gameId && games.some((game) => game.id === gameId)
+      ? gameId
+      : (games[0]?.id ?? "");
   const liveServers = servers.filter((server) => server.status === "live");
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -73,30 +61,16 @@ export function CreateLobbyForm({
       return;
     }
 
-    const isCustom = gameSelection === CUSTOM_GAME;
-    let gameId = gameSelection;
-    let gameName = "";
+    const game = games.find((entry) => entry.id === selectedGameId);
 
-    if (isCustom) {
-      const parsedName = customGameNameSchema.safeParse(customGame);
-
-      if (!parsedName.success) {
-        setFieldErrors({ customGame: parsedName.error.issues[0]?.message });
-        return;
-      }
-
-      gameName = parsedName.data;
-    } else {
-      const catalogGame = GAME_CATALOG.find((game) => game.id === gameSelection);
-      const guildGame = games.find((game) => game.id === gameSelection);
-
-      gameName = catalogGame?.name ?? guildGame?.name ?? "";
-      gameId = catalogGame?.id ?? guildGame?.id ?? gameSelection;
+    if (!game) {
+      setFormError("Pick a game first.");
+      return;
     }
 
     const parsed = createLobbySchema.safeParse({
-      gameId,
-      gameName,
+      gameId: game.id,
+      gameName: game.name,
       mode,
       note,
       slotCount,
@@ -107,7 +81,10 @@ export function CreateLobbyForm({
       const errors: FieldErrors = {};
       for (const issue of parsed.error.issues) {
         const key = issue.path[0];
-        if ((key === "mode" || key === "note" || key === "slotCount") && !errors[key]) {
+        if (
+          (key === "mode" || key === "note" || key === "slotCount") &&
+          !errors[key]
+        ) {
           errors[key] = issue.message;
         }
       }
@@ -118,21 +95,7 @@ export function CreateLobbyForm({
     setPending(true);
 
     try {
-      let finalGameId = parsed.data.gameId;
-      let finalGameName = parsed.data.gameName;
-
-      if (isCustom) {
-        const created = await createGuildGame(user, guildId, gameName);
-        finalGameId = created.id;
-        finalGameName = created.name;
-      }
-
-      const lobbyId = await createLobby(user, guildId, {
-        ...parsed.data,
-        gameId: finalGameId,
-        gameName: finalGameName,
-      });
-
+      const lobbyId = await createLobby(user, guildId, parsed.data);
       onCreated?.(lobbyId);
     } catch (error) {
       setFormError(
@@ -145,58 +108,54 @@ export function CreateLobbyForm({
     }
   }
 
+  if (gamesError) {
+    return <RulesNotice feature="this guild's games" />;
+  }
+
+  if (gamesLoading) {
+    return (
+      <div className="flex items-center gap-2 text-sm text-muted">
+        <Spinner className="h-4 w-4" />
+        Loading games
+      </div>
+    );
+  }
+
+  if (games.length === 0) {
+    return (
+      <div className="flex flex-col items-center rounded-2xl border border-dashed border-border bg-surface/40 px-5 py-8 text-center">
+        <span className="grid h-11 w-11 place-items-center rounded-xl border border-border bg-surface text-muted">
+          <Swords className="h-5 w-5" />
+        </span>
+        <h3 className="mt-3 text-sm font-medium">No games configured yet</h3>
+        <p className="mt-1 max-w-sm text-sm text-muted">
+          An owner or admin can add games from this guild&apos;s Settings tab.
+          Once a game is listed, any member can host a lobby for it.
+        </p>
+        <Link
+          href={`/guilds/${guildId}/settings`}
+          className="mt-4 text-sm text-primary transition-colors hover:text-primary-hover"
+        >
+          Open guild settings
+        </Link>
+      </div>
+    );
+  }
+
   return (
     <form className="space-y-4" onSubmit={handleSubmit} noValidate>
       <Select
         label="Game"
         name="game"
-        value={gameSelection}
-        error={fieldErrors.game}
-        onChange={(event) => {
-          setGameSelection(event.target.value);
-          setFieldErrors((current) => ({ ...current, game: undefined }));
-        }}
+        value={selectedGameId}
+        onChange={(event) => setGameId(event.target.value)}
       >
-        <optgroup label="Popular games">
-          {GAME_CATALOG.map((game) => (
-            <option key={game.id} value={game.id}>
-              {game.name}
-            </option>
-          ))}
-        </optgroup>
-
-        {games.length > 0 ? (
-          <optgroup label="Custom to this guild">
-            {games.map((game) => (
-              <option key={game.id} value={game.id}>
-                {game.name}
-              </option>
-            ))}
-          </optgroup>
-        ) : null}
-
-        <option value={CUSTOM_GAME}>Add a custom game…</option>
+        {games.map((game) => (
+          <option key={game.id} value={game.id}>
+            {game.name}
+          </option>
+        ))}
       </Select>
-
-      {gameSelection === CUSTOM_GAME ? (
-        <Input
-          label="Custom game name"
-          name="customGame"
-          placeholder="e.g. Project Zomboid"
-          maxLength={48}
-          autoFocus
-          value={customGame}
-          error={fieldErrors.customGame}
-          hint="Saved for everyone in this guild."
-          onChange={(event) => {
-            setCustomGame(event.target.value);
-            setFieldErrors((current) => ({
-              ...current,
-              customGame: undefined,
-            }));
-          }}
-        />
-      ) : null}
 
       <Input
         label="Mode"
@@ -211,23 +170,22 @@ export function CreateLobbyForm({
         }}
       />
 
-      <Select
+      <Input
         label="Squad size"
         name="slotCount"
+        type="number"
+        inputMode="numeric"
+        min={MIN_LOBBY_SLOTS}
+        max={MAX_LOBBY_SLOTS}
+        step={1}
         value={slotCount}
         error={fieldErrors.slotCount}
-        hint="Confirmed players. Everyone else joins the waitlist."
+        hint={`Between ${MIN_LOBBY_SLOTS} and ${MAX_LOBBY_SLOTS} players. Everyone else joins the waitlist.`}
         onChange={(event) => {
           setSlotCount(event.target.value);
           setFieldErrors((current) => ({ ...current, slotCount: undefined }));
         }}
-      >
-        {SLOT_OPTIONS.map((count) => (
-          <option key={count} value={count}>
-            {count} players
-          </option>
-        ))}
-      </Select>
+      />
 
       {liveServers.length > 0 ? (
         <Select

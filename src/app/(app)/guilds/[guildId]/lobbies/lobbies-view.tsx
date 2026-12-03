@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Plus, Swords } from "lucide-react";
+import { Plus, Swords } from "lucide-react";
 
+import { GuildTabs } from "@/components/guilds/guild-tabs";
 import { CreateLobbyForm } from "@/components/lobbies/create-lobby-form";
 import { LobbyCard } from "@/components/lobbies/lobby-card";
 import { Button } from "@/components/ui/button";
@@ -29,15 +29,7 @@ export function LobbiesView({
 
   return (
     <div className="mx-auto w-full max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
-      <Link
-        href={`/guilds/${guildId}`}
-        className="inline-flex items-center gap-1.5 text-sm text-muted transition-colors hover:text-foreground"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Back to guild
-      </Link>
-
-      <header className="mt-5 flex flex-wrap items-end justify-between gap-4">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Lobbies</h1>
           <p className="mt-1.5 max-w-xl text-sm text-muted">
@@ -52,6 +44,8 @@ export function LobbiesView({
           </Button>
         ) : null}
       </header>
+
+      <GuildTabs guildId={guildId} className="mt-5" />
 
       {error ? (
         <div className="mt-8">

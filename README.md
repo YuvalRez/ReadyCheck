@@ -26,8 +26,10 @@ automatically. Groups meet up in their guild's Discord server.
 - [x] Email/password + Google authentication (emulator-ready)
 - [x] User profile documents + baseline Firestore rules
 - [x] Guilds, owner/admin roles, rotating invite codes
+- [x] Guild tabs: Overview, Lobbies, and admin-only Settings
 - [x] Per-guild Discord server list with invite validation
-- [x] Lobbies: slots, waitlist auto-promotion, host transfer, activity feed
+- [x] Per-guild game list managed from Settings
+- [x] Lobbies: custom squad size, waitlist auto-promotion, host transfer, activity feed
 - [x] Nudge button with server-enforced 2-minute cooldown
 - [ ] Push notifications + in-app inbox (nudges currently log an event)
 - [ ] PWA install, icons, deployment
@@ -90,8 +92,9 @@ src/
   app/
     (app)/                  authenticated shell
       guilds/               guild board
-        [guildId]/          guild detail, Discord servers, members
+        [guildId]/          guild overview, members, invite code
           lobbies/          lobby list + lobby detail
+          settings/         admin-only guild details, servers, games
     login/                  sign in / sign up
     layout.tsx              root layout + auth provider
     page.tsx                auth-aware redirect
@@ -99,7 +102,7 @@ src/
     auth/                   auth form, route guard
     app/                    app shell / header
     brand/                  logo
-    guilds/                 Discord server + member UI
+    guilds/                 guild tabs, settings, Discord server + game UI
     lobbies/                lobby forms, roster, activity feed
     providers/              Firebase auth context
     ui/                     button, input, select, textarea, dialog, spinner
@@ -108,7 +111,7 @@ src/
     firebase/admin.ts       Admin SDK (server only)
     firebase/users.ts       profile bootstrap
     guilds/                 guild + Discord server API and hooks
-    lobbies/                lobby types, games, API, hooks
+    lobbies/                lobby types, API, hooks
     validation/             zod schemas
 firestore.rules             authorization (including lobby transactions)
 firebase.json               emulator + deploy config
