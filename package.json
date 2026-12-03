@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
+    "icons": "node scripts/generate-icons.mjs",
     "emulators": "firebase emulators:start --project demo-ready-check"
   },
   "dependencies": {

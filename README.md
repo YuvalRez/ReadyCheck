@@ -34,7 +34,8 @@ automatically. Groups meet up in their guild's Discord server.
 - [x] Lobby activity feed, room notifications, and nudge button
 - [x] Closing a lobby or losing its last confirmed player deletes it
 - [x] Push notifications for nudges and room notices, plus an in-app inbox
-- [ ] PWA install, icons, deployment
+- [x] PWA manifest, icons, and install support
+- [ ] Deploy to Vercel and verify push on a real device
 
 ## Local development
 
@@ -84,6 +85,25 @@ permissions, and only sends if the matching nudge or notice document was just
 written by that user. Inbox entries are written by that route, so republish the
 rules and configure the service account before expecting the bell to update.
 
+### Install as an app
+
+Ready Check is installable from Chrome on desktop and Android. The manifest is
+generated from `src/app/manifest.ts`, and the icons in `public/icons/` are
+produced by `npm run icons` (the crosshair glyph uses the app's brand
+gradient).
+
+1. Open the deployed HTTPS site in Chrome.
+2. Android: menu **⋮** → **Install app** (or **Add to Home screen** → Install).
+   Desktop: the install icon in the address bar, or **⋮** → **Install Ready
+   Check**.
+3. Launch it from the home screen/launcher; it opens standalone without browser
+   chrome.
+
+The single root service worker (`/firebase-messaging-sw.js`) carries both the
+Firebase messaging handlers and a fetch listener, so the app is installable even
+before push is enabled. Notification permission is still requested separately
+from the Notifications page.
+
 ### Emulator mode (optional)
 
 The emulators are wired up for offline work, but they need a Java 21 runtime on
@@ -112,6 +132,7 @@ npx firebase deploy --only firestore:rules,firestore:indexes
 | `npm run start` | Serve the production build |
 | `npm run lint` | ESLint (flat config) |
 | `npm run typecheck` | `tsc --noEmit` |
+| `npm run icons` | Regenerate the PWA icons from the brand colours |
 | `npm run emulators` | Firebase emulator suite for the demo project |
 
 ## Project structure
@@ -126,9 +147,10 @@ src/
           settings/         admin-only guild details, servers, games
       notifications/        in-app inbox + push permission
     api/notifications/      authenticated FCM send route
-    firebase-messaging-sw.js/  generated Firebase messaging service worker
+    firebase-messaging-sw.js/  generated Firebase messaging + fetch worker
+    manifest.ts              web app manifest for PWA install
     login/                  sign in / sign up
-    layout.tsx              root layout + auth provider
+    layout.tsx              root layout + auth provider + SW registration
     page.tsx                auth-aware redirect
   components/
     auth/                   auth form, route guard
@@ -138,6 +160,7 @@ src/
     lobbies/                lobby forms, roster, activity feed
     notifications/          bell, inbox, push settings
     providers/              Firebase auth context
+    pwa/                    service worker registration
     ui/                     button, input, select, textarea, dialog, spinner
   lib/
     firebase/client.ts      client SDK + emulator wiring
@@ -147,6 +170,8 @@ src/
     lobbies/                lobby types, API, hooks
     notifications/          push registration, inbox hooks, send request
     validation/             zod schemas
+public/icons/               generated PWA icons (npm run icons)
+scripts/                    icon generator
 firestore.rules             authorization (including lobby transactions)
 firebase.json               emulator + deploy config
 ```
@@ -165,6 +190,10 @@ firebase.json               emulator + deploy config
   first, then asks `/api/notifications/send` to fan out. The route verifies the
   caller, re-checks permissions, writes inbox entries, sends FCM, and removes
   tokens FCM reports as stale. A push failure never rolls back the in-app event.
+- PWA install is handled by `app/manifest.ts` and one root service worker
+  (`/firebase-messaging-sw.js`) that combines Firebase messaging with a fetch
+  handler. Keep it the only worker registered at scope `/` so installability and
+  push do not fight over the scope.
 - Authenticated routes use a thin Server Component `page.tsx` that exports
   `instant = false` and renders a sibling client view (e.g.
   `guilds/page.tsx` → `guilds/guilds-view.tsx`). The `(app)` auth gate renders a

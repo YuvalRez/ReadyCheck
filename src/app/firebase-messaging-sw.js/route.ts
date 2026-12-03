@@ -28,6 +28,10 @@ try {
 } catch (error) {
   console.error("Ready Check push worker could not start", error);
 }
+
+// A fetch handler keeps the app installable as a PWA. Every request is
+// online-only, so the handler deliberately lets the network serve it.
+self.addEventListener("fetch", () => {});
 `;
 }
 
