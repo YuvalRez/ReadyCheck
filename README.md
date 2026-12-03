@@ -33,7 +33,7 @@ automatically. Groups meet up in their guild's Discord server.
 - [x] Lobbies: start time, custom squad size, waitlist auto-promotion, host transfer
 - [x] Lobby activity feed, room notifications, and nudge button
 - [x] Closing a lobby or losing its last confirmed player deletes it
-- [x] Push notifications for nudges and room notices, plus an in-app inbox
+- [x] Push notifications for new lobbies, nudges, and room notices, plus an in-app inbox
 - [x] PWA manifest, icons, and install support
 - [ ] Deploy to Vercel and verify push on a real device
 
@@ -60,9 +60,9 @@ In the Firebase console the project needs:
 
 ### Push notifications
 
-Nudges and room notices are also delivered as web push. The app writes the
-in-app inbox entry through the Admin SDK route even when a device has no push
-token, so `/notifications` stays complete.
+New lobbies, nudges, and room notices are also delivered as web push. The app
+writes the in-app inbox entry through the Admin SDK route even when a device has
+no push token, so `/notifications` stays complete.
 
 1. Firebase console → **Cloud Messaging** → **Web Push certificates** →
    generate a key pair. Copy the public key into `.env.local` as
@@ -82,8 +82,11 @@ token, so `/notifications` stays complete.
 The nudge/notice document and lobby activity event are still written by the
 client. The API route verifies the caller's ID token, re-checks guild/lobby
 permissions, and only sends if the matching nudge or notice document was just
-written by that user. Inbox entries are written by that route, so republish the
+written by that user (or, for a lobby announcement, the lobby itself was just
+created by that host). Inbox entries are written by that route, so republish the
 rules and configure the service account before expecting the bell to update.
+Players can turn push off for one device from **Notifications** without changing
+the browser-wide permission.
 
 ### Install as an app
 
@@ -93,7 +96,9 @@ produced by `npm run icons` (the crosshair glyph uses the app's brand
 gradient).
 
 1. Open the deployed HTTPS site in Chrome.
-2. Android: menu **⋮** → **Install app** (or **Add to Home screen** → Install).
+2. Use the **Install** button in the header when Chrome offers it, or the
+   browser menu/install icon:
+   Android: **⋮** → **Install app** (or **Add to Home screen** → Install).
    Desktop: the install icon in the address bar, or **⋮** → **Install Ready
    Check**.
 3. Launch it from the home screen/launcher; it opens standalone without browser
@@ -187,9 +192,12 @@ firebase.json               emulator + deploy config
   player leaves. Room notification cooldowns are stored on the guild and enforced
   by rules. No Cloud Functions are required for v1.
 - Push is best-effort. The client writes the nudge/notice and activity event
-  first, then asks `/api/notifications/send` to fan out. The route verifies the
-  caller, re-checks permissions, writes inbox entries, sends FCM, and removes
-  tokens FCM reports as stale. A push failure never rolls back the in-app event.
+  first, then asks `/api/notifications/send` to fan out. Creating a lobby asks
+  the route to announce the new lobby to every member except the host, using the
+  freshly created lobby document as the authorization source. The route verifies
+  the caller, re-checks permissions, writes inbox entries, sends FCM, and removes
+  tokens FCM reports as stale. A push failure never rolls back the in-app event
+  or the lobby.
 - PWA install is handled by `app/manifest.ts` and one root service worker
   (`/firebase-messaging-sw.js`) that combines Firebase messaging with a fetch
   handler. Keep it the only worker registered at scope `/` so installability and

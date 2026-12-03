@@ -2,12 +2,15 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Bell, CheckCheck, Megaphone } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { getDoc, doc } from "firebase/firestore";
+import { ArrowLeft, Bell, CheckCheck, Megaphone, Swords } from "lucide-react";
 
 import { PushSettings } from "@/components/notifications/push-settings";
 import { useAuth } from "@/components/providers/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import { db } from "@/lib/firebase/client";
 import {
   markAllNotificationsRead,
   markNotificationRead,
@@ -21,6 +24,8 @@ function NotificationIcon({ notification }: { notification: AppNotification }) {
     <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-xl border border-border bg-surface-2 text-primary">
       {notification.type === "notice" ? (
         <Megaphone className="h-4 w-4" />
+      ) : notification.type === "lobby" ? (
+        <Swords className="h-4 w-4" />
       ) : (
         <Bell className="h-4 w-4" />
       )}
@@ -30,6 +35,7 @@ function NotificationIcon({ notification }: { notification: AppNotification }) {
 
 export function NotificationsView() {
   const { user } = useAuth();
+  const router = useRouter();
   const { notifications, unread, loading, error } = useNotifications(user?.uid);
   const [marking, setMarking] = useState(false);
 
@@ -52,12 +58,49 @@ export function NotificationsView() {
     }
   }
 
-  function handleOpen(notification: AppNotification) {
-    if (!user || notification.read) return;
+  /**
+   * Inbox entries outlive the lobby (or even the guild) they describe. Check
+   * the target before navigating so a stale notification lands somewhere
+   * useful instead of a missing page.
+   */
+  async function handleOpen(notification: AppNotification) {
+    if (user && !notification.read) {
+      markNotificationRead(user.uid, notification.id).catch((readError) => {
+        console.error("Could not mark a notification as read", readError);
+      });
+    }
 
-    markNotificationRead(user.uid, notification.id).catch((readError) => {
-      console.error("Could not mark a notification as read", readError);
-    });
+    if (!notification.guildId || !notification.lobbyId) {
+      router.push(notification.url);
+      return;
+    }
+
+    let href = notification.url;
+
+    try {
+      const lobby = await getDoc(
+        doc(
+          db,
+          "guilds",
+          notification.guildId,
+          "lobbies",
+          notification.lobbyId,
+        ),
+      );
+
+      if (!lobby.exists()) {
+        const guild = await getDoc(doc(db, "guilds", notification.guildId));
+        href = guild.exists()
+          ? `/guilds/${notification.guildId}/lobbies`
+          : "/guilds";
+      }
+    } catch {
+      // A deleted guild makes the lobby and guild reads fail with
+      // permission-denied, so land on the guild list instead of a dead route.
+      href = "/guilds";
+    }
+
+    router.push(href);
   }
 
   return (
@@ -79,7 +122,7 @@ export function NotificationsView() {
             Notifications
           </h1>
           <p className="mt-1.5 text-sm text-muted">
-            Nudges and room notices from your guilds.
+            Lobby announcements, nudges, and room notices from your guilds.
           </p>
         </div>
 
@@ -116,8 +159,8 @@ export function NotificationsView() {
           </span>
           <h2 className="mt-4 text-lg font-medium">All caught up</h2>
           <p className="mt-1 max-w-sm text-sm text-muted">
-            Nudges and room notices will show up here. Enable push above to get
-            them when the app is in the background.
+            Lobby announcements, nudges, and room notices will show up here.
+            Enable push above to get them when the app is in the background.
           </p>
         </div>
       ) : (
@@ -126,7 +169,21 @@ export function NotificationsView() {
             <li key={notification.id}>
               <Link
                 href={notification.url}
-                onClick={() => handleOpen(notification)}
+                onClick={(event) => {
+                  // Keep normal open-in-new-tab behaviour for modifier clicks.
+                  if (
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey ||
+                    event.button !== 0
+                  ) {
+                    return;
+                  }
+
+                  event.preventDefault();
+                  void handleOpen(notification);
+                }}
                 className={cn(
                   "flex items-start gap-3 px-4 py-4 transition-colors hover:bg-surface-2/70",
                   !notification.read && "bg-primary/5",

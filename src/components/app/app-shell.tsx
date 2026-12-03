@@ -9,6 +9,7 @@ import { Logo } from "@/components/brand/logo";
 import { NotificationBell } from "@/components/notifications/notification-bell";
 import { PushRegistrar } from "@/components/notifications/push-registrar";
 import { useAuth } from "@/components/providers/auth-provider";
+import { InstallApp } from "@/components/pwa/install-app";
 import { Button } from "@/components/ui/button";
 import { auth, useFirebaseEmulators } from "@/lib/firebase/client";
 import { unregisterFromPush } from "@/lib/notifications/api";
@@ -49,6 +50,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2">
+            <InstallApp />
             <NotificationBell />
 
             <div className="hidden items-center gap-2.5 sm:flex">

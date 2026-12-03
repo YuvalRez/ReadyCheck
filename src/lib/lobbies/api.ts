@@ -196,6 +196,16 @@ export async function createLobby(
     throw toLobbyError(error, "Could not open the lobby. Please try again.");
   }
 
+  // Best-effort: everyone else in the guild gets an inbox entry and a push.
+  // The lobby already exists, so a failed announcement must not fail creation.
+  void requestPush({
+    guildId,
+    lobbyId: lobbyRef.id,
+    type: "lobby",
+  }).catch((error) => {
+    console.warn("Lobby opened, but the guild announcement failed", error);
+  });
+
   return lobbyRef.id;
 }
 

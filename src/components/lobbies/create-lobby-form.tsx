@@ -252,6 +252,10 @@ export function CreateLobbyForm({
       <Button type="submit" className="w-full" loading={pending}>
         Open lobby
       </Button>
+
+      <p className="text-center text-xs text-muted">
+        Everyone else in the guild gets a notification that the lobby is open.
+      </p>
     </form>
   );
 }

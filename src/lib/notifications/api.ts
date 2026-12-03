@@ -28,8 +28,39 @@ import type {
 
 const VAPID_KEY = process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY;
 const DEVICE_KEY = "readycheck.push.device-id";
+const OPT_OUT_KEY = "readycheck.push.opted-out";
+const STATE_EVENT = "readycheck:push-state";
 
 export const pushConfigured = Boolean(VAPID_KEY);
+
+/** True when the player explicitly turned push off on this device. */
+export function pushOptedOut() {
+  if (typeof window === "undefined") return false;
+  return window.localStorage.getItem(OPT_OUT_KEY) === "1";
+}
+
+function setPushOptedOut(value: boolean) {
+  if (typeof window === "undefined") return;
+
+  if (value) {
+    window.localStorage.setItem(OPT_OUT_KEY, "1");
+  } else {
+    window.localStorage.removeItem(OPT_OUT_KEY);
+  }
+
+  window.dispatchEvent(new Event(STATE_EVENT));
+}
+
+/**
+ * Lets the settings card re-read the push state after enabling or disabling,
+ * in addition to the browser's own permission-change event.
+ */
+export function subscribeToPushState(onChange: () => void) {
+  if (typeof window === "undefined") return () => {};
+
+  window.addEventListener(STATE_EVENT, onChange);
+  return () => window.removeEventListener(STATE_EVENT, onChange);
+}
 
 export type PushRegistrationResult =
   | { status: "granted" }
@@ -132,6 +163,10 @@ export async function registerForPush(
     updatedAt: serverTimestamp(),
   });
 
+  // Enabling is a fresh opt-in, even if the browser still remembers an older
+  // grant from before the player turned push off.
+  setPushOptedOut(false);
+
   return { status: "granted" };
 }
 
@@ -164,9 +199,19 @@ export async function unregisterFromPush() {
 }
 
 /**
- * Best-effort push after the Firestore transaction that recorded the nudge or
- * room notice. The in-app event is already written, so a push failure never
- * loses the action.
+ * Turns push off for this device on purpose (unlike sign-out, which only
+ * revokes the token). The opt-out survives page loads and account switches
+ * until the player presses Enable again.
+ */
+export async function disablePush() {
+  await unregisterFromPush();
+  setPushOptedOut(true);
+}
+
+/**
+ * Best-effort push after the Firestore transaction that recorded the nudge,
+ * room notice, or new lobby. The in-app event is already written, so a push
+ * failure never loses the action.
  */
 export async function requestPush(payload: PushRequest) {
   const user = auth.currentUser;
@@ -196,7 +241,11 @@ function toNotification(
 ): AppNotification {
   const data = snapshot.data() ?? {};
   const type: AppNotificationType =
-    data.type === "notice" ? "notice" : "nudge";
+    data.type === "notice"
+      ? "notice"
+      : data.type === "lobby"
+        ? "lobby"
+        : "nudge";
 
   return {
     id: snapshot.id,

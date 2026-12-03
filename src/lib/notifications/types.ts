@@ -1,6 +1,6 @@
 import type { Timestamp } from "firebase/firestore";
 
-export type AppNotificationType = "nudge" | "notice";
+export type AppNotificationType = "nudge" | "notice" | "lobby";
 
 export type AppNotification = {
   id: string;

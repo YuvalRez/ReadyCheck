@@ -6,8 +6,11 @@ import { BellOff, BellRing, Check, ShieldAlert } from "lucide-react";
 import { useAuth } from "@/components/providers/auth-provider";
 import { Button } from "@/components/ui/button";
 import {
+  disablePush,
   pushConfigured,
+  pushOptedOut,
   registerForPush,
+  subscribeToPushState,
 } from "@/lib/notifications/api";
 
 type PushState =
@@ -36,16 +39,22 @@ function pushState(): PushState {
     return "denied";
   }
 
+  if (pushOptedOut()) {
+    return "off";
+  }
+
   return Notification.permission === "granted" ? "on" : "off";
 }
 
 function subscribeToPermission(onChange: () => void) {
+  const unsubscribeState = subscribeToPushState(onChange);
+
   if (
     typeof navigator === "undefined" ||
     !("permissions" in navigator) ||
     typeof navigator.permissions.query !== "function"
   ) {
-    return () => {};
+    return unsubscribeState;
   }
 
   let disposed = false;
@@ -70,6 +79,7 @@ function subscribeToPermission(onChange: () => void) {
   return () => {
     disposed = true;
     status?.removeEventListener("change", onChange);
+    unsubscribeState();
   };
 }
 
@@ -88,6 +98,7 @@ export function PushSettings() {
   const [retry, setRetry] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [disabling, setDisabling] = useState(false);
 
   // Permission can be granted while token registration still failed (for
   // example when the rules are not deployed yet), so fall back to the enable
@@ -127,6 +138,23 @@ export function PushSettings() {
     }
   }
 
+  async function handleDisable() {
+    setMessage(null);
+    setDisabling(true);
+
+    try {
+      await disablePush();
+      setMessage(
+        "Push notifications are off for this device. You can turn them back on anytime.",
+      );
+    } catch (error) {
+      console.warn("Could not turn off push notifications", error);
+      setMessage("Could not turn off push notifications. Please try again.");
+    } finally {
+      setDisabling(false);
+    }
+  }
+
   return (
     <section className="mt-6 rounded-2xl border border-border bg-surface/60 p-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -144,8 +172,9 @@ export function PushSettings() {
           <div>
             <h2 className="text-sm font-medium">Push notifications</h2>
             <p className="mt-1 max-w-lg text-xs text-muted">
-              Get nudged even when Ready Check is in the background. Room notices
-              go to confirmed players; nudges go only to the player you nudge.
+              Get nudged even when Ready Check is in the background. Lobby
+              announcements go to everyone in the guild; room notices go to
+              confirmed players, and nudges go only to the player you nudge.
             </p>
 
             {state === "checking" ? (
@@ -178,6 +207,15 @@ export function PushSettings() {
           <Button onClick={handleEnable} loading={pending}>
             {!pending ? <BellRing className="h-4 w-4" /> : null}
             Enable notifications
+          </Button>
+        ) : state === "on" ? (
+          <Button
+            variant="secondary"
+            onClick={handleDisable}
+            loading={disabling}
+          >
+            {!disabling ? <BellOff className="h-4 w-4" /> : null}
+            Turn off notifications
           </Button>
         ) : null}
       </div>

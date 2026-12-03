@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 
 import { useAuth } from "@/components/providers/auth-provider";
-import { registerForPush } from "@/lib/notifications/api";
+import { pushOptedOut, registerForPush } from "@/lib/notifications/api";
 
 /**
  * Refreshes this device's FCM token after sign-in (and after the browser has
@@ -18,6 +18,8 @@ export function PushRegistrar() {
     if (!user) return;
     if (typeof window === "undefined" || !("Notification" in window)) return;
     if (Notification.permission !== "granted") return;
+    // The player turned push off for this device from the Notifications page.
+    if (pushOptedOut()) return;
 
     let active = true;
     const timer = window.setTimeout(() => {

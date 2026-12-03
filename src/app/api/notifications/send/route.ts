@@ -18,7 +18,7 @@ const idSchema = z
 const requestSchema = z.object({
   guildId: idSchema,
   lobbyId: idSchema,
-  type: z.enum(["nudge", "notice"]),
+  type: z.enum(["nudge", "notice", "lobby"]),
   targetId: idSchema.optional(),
 });
 
@@ -91,6 +91,10 @@ export async function POST(request: NextRequest) {
     return fail(403, "Only the host or a guild admin can send this notification.");
   }
 
+  if (body.type === "lobby" && lobby.hostId !== uid) {
+    return fail(403, "Only the host can announce a new lobby.");
+  }
+
   if (lobby.status !== "open") {
     return fail(409, "This lobby is already closed.");
   }
@@ -103,76 +107,118 @@ export async function POST(request: NextRequest) {
   const actorName =
     typeof member.displayName === "string" ? member.displayName : "A teammate";
 
-  let sourceRef: DocumentReference;
+  let sourceRef: DocumentReference | null = null;
   let recipients: string[];
   let title: string;
   let bodyText: string;
   let targetId: string | null = null;
+  let tag: string;
+  let sourceMillis: number;
 
-  if (body.type === "nudge") {
-    const target = body.targetId;
+  if (body.type === "lobby") {
+    const createdAt = lobby.createdAt as Timestamp | undefined;
+    const announcedAt = lobby.createdNotifiedAt as Timestamp | undefined;
 
-    if (!target) {
-      return fail(400, "Choose a player to nudge.");
+    if (!createdAt) {
+      return fail(409, "The lobby is still being created. Try again.");
     }
 
-    if (target === uid) {
-      return fail(400, "You cannot nudge yourself.");
+    if (announcedAt && announcedAt.toMillis() >= createdAt.toMillis()) {
+      return fail(409, "That lobby was already announced.");
     }
 
-    if (!(target in confirmed)) {
-      return fail(400, "That player is not in the confirmed roster.");
+    if (Date.now() - createdAt.toMillis() > 2 * 60 * 1000) {
+      return fail(409, "That lobby is no longer new.");
     }
 
-    targetId = target;
-    sourceRef = adminDb.doc(
-      `guilds/${body.guildId}/lobbies/${body.lobbyId}/nudges/${target}`,
-    );
-    recipients = [target];
-    title = `${actorName} is waiting on Discord`;
-    bodyText = `Join ${gameName} now.`;
+    const memberSnapshot = await adminDb
+      .collection(`guilds/${body.guildId}/members`)
+      .get();
+
+    recipients = memberSnapshot.docs
+      .map((entry) => entry.id)
+      .filter((memberId) => memberId !== uid);
+    sourceMillis = createdAt.toMillis();
+    title = `New ${gameName} lobby`;
+    bodyText = `${actorName} is looking for players in ${guildName}.`;
+    tag = `lobby-${body.lobbyId}`;
   } else {
-    sourceRef = adminDb.doc(
-      `guilds/${body.guildId}/lobbies/${body.lobbyId}/notices/latest`,
-    );
-    recipients = Object.keys(confirmed).filter((playerId) => playerId !== uid);
-    title = `Room notice for ${gameName}`;
-    bodyText = `${actorName} is calling everyone to Discord in ${guildName}.`;
-  }
+    if (body.type === "nudge") {
+      const target = body.targetId;
 
-  // Only send after the client transaction that recorded the nudge or notice.
-  // This stops the route from being used as a general-purpose push endpoint.
-  const sourceSnap = await sourceRef.get();
+      if (!target) {
+        return fail(400, "Choose a player to nudge.");
+      }
 
-  if (!sourceSnap.exists) {
-    return fail(409, "The notification was not recorded. Try again.");
-  }
+      if (target === uid) {
+        return fail(400, "You cannot nudge yourself.");
+      }
 
-  const source = sourceSnap.data() ?? {};
-  const at = source.at as Timestamp | undefined;
-  const pushedAt = source.pushedAt as Timestamp | undefined;
+      if (!(target in confirmed)) {
+        return fail(400, "That player is not in the confirmed roster.");
+      }
 
-  if (
-    source.by !== uid ||
-    !at ||
-    Date.now() - at.toMillis() > 2 * 60 * 1000
-  ) {
-    return fail(409, "That notification has expired. Try again.");
-  }
+      targetId = target;
+      sourceRef = adminDb.doc(
+        `guilds/${body.guildId}/lobbies/${body.lobbyId}/nudges/${target}`,
+      );
+      recipients = [target];
+      title = `${actorName} is waiting on Discord`;
+      bodyText = `Join ${gameName} now.`;
+      tag = `nudge-${body.lobbyId}-${target}`;
+    } else {
+      sourceRef = adminDb.doc(
+        `guilds/${body.guildId}/lobbies/${body.lobbyId}/notices/latest`,
+      );
+      recipients = Object.keys(confirmed).filter(
+        (playerId) => playerId !== uid,
+      );
+      title = `Room notice for ${gameName}`;
+      bodyText = `${actorName} is calling everyone to Discord in ${guildName}.`;
+      tag = `notice-${body.lobbyId}`;
+    }
 
-  if (pushedAt && pushedAt.toMillis() >= at.toMillis()) {
-    return fail(409, "That notification was already sent.");
+    // Only send after the client transaction that recorded the nudge or
+    // notice. This stops the route from being used as a general-purpose push
+    // endpoint (the lobby announcement above is tied to the lobby document).
+    const sourceSnap = await sourceRef.get();
+
+    if (!sourceSnap.exists) {
+      return fail(409, "The notification was not recorded. Try again.");
+    }
+
+    const source = sourceSnap.data() ?? {};
+    const at = source.at as Timestamp | undefined;
+    const pushedAt = source.pushedAt as Timestamp | undefined;
+
+    if (
+      source.by !== uid ||
+      !at ||
+      Date.now() - at.toMillis() > 2 * 60 * 1000
+    ) {
+      return fail(409, "That notification has expired. Try again.");
+    }
+
+    if (pushedAt && pushedAt.toMillis() >= at.toMillis()) {
+      return fail(409, "That notification was already sent.");
+    }
+
+    sourceMillis = at.toMillis();
   }
 
   const url = `/guilds/${body.guildId}/lobbies/${body.lobbyId}`;
-  const notificationId = `${body.type}-${body.lobbyId}-${targetId ?? "room"}-${at.toMillis()}`;
+  const notificationId =
+    body.type === "lobby"
+      ? `lobby-${body.lobbyId}-${sourceMillis}`
+      : `${body.type}-${body.lobbyId}-${targetId ?? "room"}-${sourceMillis}`;
 
   // Write the in-app inbox entries even when nobody has a push token, so the
-  // history is complete on every device.
-  if (recipients.length > 0) {
+  // history is complete on every device. A lobby announcement can reach more
+  // members than one Firestore batch allows, so write in chunks.
+  for (let start = 0; start < recipients.length; start += 400) {
     const inboxBatch = adminDb.batch();
 
-    for (const recipient of recipients) {
+    for (const recipient of recipients.slice(start, start + 400)) {
       inboxBatch.set(
         adminDb
           .collection("users")
@@ -256,10 +302,9 @@ export async function POST(request: NextRequest) {
               link: absoluteUrl,
             },
             notification: {
-              // Re-alert when a newer nudge/notice replaces an older one.
-              tag: targetId
-                ? `nudge-${body.lobbyId}-${targetId}`
-                : `notice-${body.lobbyId}`,
+              // Re-alert when a newer nudge, notice, or lobby replaces an
+              // older one on the same device.
+              tag,
               renotify: true,
             },
           },
@@ -302,10 +347,20 @@ export async function POST(request: NextRequest) {
   }
 
   // Mark the source write as delivered so a retry cannot create a second
-  // notification for the same nudge or room notice.
-  await sourceRef.update({ pushedAt: FieldValue.serverTimestamp() }).catch((error) => {
-    console.error("Push send: could not mark the source as pushed", error);
-  });
+  // notification for the same nudge, room notice, or new lobby.
+  if (body.type === "lobby") {
+    await lobbyRef
+      .update({ createdNotifiedAt: FieldValue.serverTimestamp() })
+      .catch((error) => {
+        console.error("Push send: could not mark the lobby as announced", error);
+      });
+  } else if (sourceRef) {
+    await sourceRef
+      .update({ pushedAt: FieldValue.serverTimestamp() })
+      .catch((error) => {
+        console.error("Push send: could not mark the source as pushed", error);
+      });
+  }
 
   return NextResponse.json({
     recipients: recipients.length,
