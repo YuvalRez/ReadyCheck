@@ -1,13 +1,19 @@
+import type { User } from "firebase/auth";
 import {
-  deleteDoc,
+  collection,
   doc,
   getDoc,
+  getDocs,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
+  writeBatch,
 } from "firebase/firestore";
 
 import { db } from "@/lib/firebase/client";
+import { displayNameFor } from "@/lib/firebase/users";
 import { DiscordInviteError, resolveDiscordInvite } from "./discord";
 import type { GuildServer } from "./types";
 
@@ -74,10 +80,64 @@ export async function addGuildServer(
   return invite;
 }
 
-export async function removeGuildServer(guildId: string, serverId: string) {
-  // Hard delete. Once lobbies exist, live lobbies pointing at this server must
-  // have their link cleared and an event written before (or with) this delete.
-  await deleteDoc(doc(db, "guilds", guildId, "servers", serverId));
+export async function removeGuildServer(
+  user: User,
+  guildId: string,
+  serverId: string,
+) {
+  const serverRef = doc(db, "guilds", guildId, "servers", serverId);
+  const serverSnap = await getDoc(serverRef);
+  const serverName = serverSnap.exists()
+    ? ((serverSnap.data().name as string | undefined) ?? "Discord server")
+    : "Discord server";
+
+  // Any lobby that referenced this server loses its link. The delete, the
+  // lobby updates, and the activity events land in one atomic batch so a live
+  // lobby can never point at a server that no longer exists.
+  const linked = await getDocs(
+    query(
+      collection(db, "guilds", guildId, "lobbies"),
+      where("serverId", "==", serverId),
+    ),
+  );
+
+  const batch = writeBatch(db);
+  const actorName = displayNameFor(user);
+
+  batch.delete(serverRef);
+
+  for (const lobbySnap of linked.docs) {
+    batch.update(lobbySnap.ref, {
+      serverId: null,
+      serverName: null,
+      serverInviteUrl: null,
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(
+      doc(
+        collection(
+          db,
+          "guilds",
+          guildId,
+          "lobbies",
+          lobbySnap.id,
+          "events",
+        ),
+      ),
+      {
+        type: "serverRemoved",
+        actorId: user.uid,
+        actorName,
+        targetId: null,
+        targetName: null,
+        detail: serverName,
+        createdAt: serverTimestamp(),
+      },
+    );
+  }
+
+  await batch.commit();
 }
 
 export function isServerStale(server: GuildServer, now = Date.now()) {

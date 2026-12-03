@@ -1,8 +1,29 @@
 import { clsx, type ClassValue } from "clsx";
+import type { Timestamp } from "firebase/firestore";
 import { twMerge } from "tailwind-merge";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
+}
+
+export function timeAgo(value: Timestamp | null | undefined, now = Date.now()) {
+  if (!value) return "just now";
+
+  const seconds = Math.max(0, Math.floor((now - value.toMillis()) / 1000));
+
+  if (seconds < 45) return "just now";
+  if (seconds < 90) return "a minute ago";
+
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+
+  const days = Math.round(hours / 24);
+  if (days < 7) return `${days}d ago`;
+
+  return value.toDate().toLocaleDateString();
 }
 
 export function initials(name: string | null | undefined) {

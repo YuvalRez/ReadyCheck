@@ -85,6 +85,135 @@ service cloud.firestore {
     }
 
     // ---------------------------------------------------------------------
+    // Lobby helpers
+    // ---------------------------------------------------------------------
+    function lobbyRef(guildId, lobbyId) {
+      return /databases/$(database)/documents/guilds/$(guildId)/lobbies/$(lobbyId);
+    }
+
+    function serverRef(guildId, serverId) {
+      return /databases/$(database)/documents/guilds/$(guildId)/servers/$(serverId);
+    }
+
+    function validLobbyPlayer(player) {
+      return player.displayName is string
+        && player.displayName.size() >= 1
+        && player.displayName.size() <= 80
+        && (player.photoURL == null || player.photoURL is string)
+        && player.joinedAt == request.time;
+    }
+
+    function validLobbyNote(note) {
+      return note == null || (note is string && note.size() <= 200);
+    }
+
+    function validLobbyServer(guildId, data) {
+      return (
+        (data.serverId == null
+          && data.serverName == null
+          && data.serverInviteUrl == null)
+        || (
+          data.serverId is string
+          && exists(serverRef(guildId, data.serverId))
+          && get(serverRef(guildId, data.serverId)).data.status == 'live'
+          && get(serverRef(guildId, data.serverId)).data.name == data.serverName
+          && get(serverRef(guildId, data.serverId)).data.inviteUrl == data.serverInviteUrl
+        )
+      );
+    }
+
+    // Fields that never change after a lobby is opened. Host, status, roster,
+    // closedAt and server link are handled per-transition below.
+    function lobbyIdentityUnchanged(before, after) {
+      return after.gameId == before.gameId
+        && after.gameName == before.gameName
+        && after.mode == before.mode
+        && after.note == before.note
+        && after.slotCount == before.slotCount
+        && after.serverId == before.serverId
+        && after.serverName == before.serverName
+        && after.serverInviteUrl == before.serverInviteUrl
+        && after.createdAt == before.createdAt;
+    }
+
+    function lobbyJoinConfirmed(before, after) {
+      let added = after.confirmed.diff(before.confirmed).addedKeys();
+      return !(uid() in before.confirmed)
+        && !(uid() in before.waiting)
+        && (uid() in after.confirmed)
+        && added.size() == 1
+        && added.hasOnly([uid()])
+        && after.confirmed.diff(before.confirmed).removedKeys().size() == 0
+        && after.waiting == before.waiting
+        && after.confirmed.size() <= before.slotCount
+        && validLobbyPlayer(after.confirmed[uid()]);
+    }
+
+    function lobbyJoinWaiting(before, after) {
+      let added = after.waiting.diff(before.waiting).addedKeys();
+      return !(uid() in before.confirmed)
+        && !(uid() in before.waiting)
+        && (uid() in after.waiting)
+        && added.size() == 1
+        && added.hasOnly([uid()])
+        && after.waiting.diff(before.waiting).removedKeys().size() == 0
+        && after.confirmed == before.confirmed
+        && before.confirmed.size() >= before.slotCount
+        && after.waiting.size() <= 50
+        && validLobbyPlayer(after.waiting[uid()]);
+    }
+
+    function lobbyLeaveWaiting(before, after) {
+      let removed = after.waiting.diff(before.waiting).removedKeys();
+      return (uid() in before.waiting)
+        && !(uid() in after.waiting)
+        && removed.size() == 1
+        && removed.hasOnly([uid()])
+        && after.waiting.diff(before.waiting).addedKeys().size() == 0
+        && after.confirmed == before.confirmed
+        && after.hostId == before.hostId;
+    }
+
+    function lobbyLeaveConfirmed(before, after) {
+      let removed = after.confirmed.diff(before.confirmed).removedKeys();
+
+      return (uid() in before.confirmed)
+        && !(uid() in after.confirmed)
+        && removed.size() == 1
+        && removed.hasOnly([uid()])
+        && after.hostId == before.hostId
+        && after.hostId in after.confirmed
+        && after.confirmed.size() <= before.slotCount
+        && lobbyPromotionValid(before, after);
+    }
+
+    // A departure may promote exactly the one waitlisted player that left the
+    // waitlist, and only when someone was actually waiting. The client always
+    // promotes the oldest entry; rules cannot prove "oldest", but they can
+    // prove the move is a real waitlist -> confirmed transfer.
+    function lobbyPromotionValid(before, after) {
+      let added = after.confirmed.diff(before.confirmed).addedKeys();
+      let waitingRemoved = after.waiting.diff(before.waiting).removedKeys();
+      let waitingAdded = after.waiting.diff(before.waiting).addedKeys();
+
+      return waitingAdded.size() == 0
+        && (
+          (
+            before.waiting.size() > 0
+            && added.size() == 1
+            && waitingRemoved.size() == 1
+            && waitingRemoved.hasOnly(added)
+            && added.hasOnly(waitingRemoved)
+          )
+          || (
+            before.waiting.size() == 0
+            && added.size() == 0
+            && waitingRemoved.size() == 0
+          )
+        );
+    }
+
+    // ---------------------------------------------------------------------
     // User profiles (and the per-user guild mirror used for cheap listing)
     // ---------------------------------------------------------------------
     match /users/{userId} {
@@ -261,9 +390,230 @@ service cloud.firestore {
           && validDiscordCode(request.resource.data.code)
           && request.resource.data.lastCheckedAt == request.time;
 
-        // Hard delete. Lobbies referencing a removed server must clear their
-        // link and log an event; that lands with the lobby feature.
+        // Hard delete. Any lobby referencing this server is cleared and gets
+        // a serverRemoved event in the same client batch.
         allow delete: if isAdmin(guildId);
+      }
+
+      // -------------------------------------------------------------------
+      // Guild games: the per-guild additions on top of the curated catalog.
+      // -------------------------------------------------------------------
+      match /games/{gameId} {
+        allow get, list: if isMember(guildId);
+
+        allow create: if isMember(guildId)
+          && request.resource.data.keys().hasOnly([
+            'name', 'createdBy', 'createdAt'
+          ])
+          && request.resource.data.createdBy == uid()
+          && request.resource.data.name is string
+          && request.resource.data.name.size() >= 1
+          && request.resource.data.name.size() <= 48
+          && request.resource.data.createdAt == request.time;
+
+        allow update, delete: if false;
+      }
+
+      // -------------------------------------------------------------------
+      // Lobbies. One document holds both maps so joining, leaving, promotion,
+      // and host transfer are a single transaction. Rules permit each
+      // transition separately rather than trusting the client wholesale.
+      // -------------------------------------------------------------------
+      match /lobbies/{lobbyId} {
+        allow get, list: if isMember(guildId);
+
+        allow create: if isMember(guildId)
+          && request.resource.data.keys().hasOnly([
+            'hostId', 'gameId', 'gameName', 'mode', 'note', 'slotCount',
+            'serverId', 'serverName', 'serverInviteUrl', 'status',
+            'confirmed', 'waiting', 'createdAt', 'updatedAt', 'closedAt'
+          ])
+          && request.resource.data.hostId == uid()
+          && request.resource.data.status == 'open'
+          && request.resource.data.gameId is string
+          && request.resource.data.gameId.size() >= 1
+          && request.resource.data.gameId.size() <= 80
+          && request.resource.data.gameName is string
+          && request.resource.data.gameName.size() >= 1
+          && request.resource.data.gameName.size() <= 48
+          && request.resource.data.mode is string
+          && request.resource.data.mode.size() >= 1
+          && request.resource.data.mode.size() <= 32
+          && validLobbyNote(request.resource.data.note)
+          && request.resource.data.slotCount is int
+          && request.resource.data.slotCount >= 2
+          && request.resource.data.slotCount <= 10
+          && validLobbyServer(guildId, request.resource.data)
+          && request.resource.data.confirmed.keys().hasOnly([uid()])
+          && request.resource.data.confirmed.size() == 1
+          && validLobbyPlayer(request.resource.data.confirmed[uid()])
+          && request.resource.data.waiting.size() == 0
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.closedAt == null;
+
+        // Join a free slot. The joiner is the only map entry that changes.
+        allow update: if isMember(guildId)
+          && resource.data.status == 'open'
+          && request.resource.data.status == 'open'
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.closedAt == resource.data.closedAt
+          && request.resource.data.hostId == resource.data.hostId
+          && lobbyIdentityUnchanged(resource.data, request.resource.data)
+          && lobbyJoinConfirmed(resource.data, request.resource.data);
+
+        // Join the waitlist. Only allowed when the confirmed slots are full.
+        allow update: if isMember(guildId)
+          && resource.data.status == 'open'
+          && request.resource.data.status == 'open'
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.closedAt == resource.data.closedAt
+          && request.resource.data.hostId == resource.data.hostId
+          && lobbyIdentityUnchanged(resource.data, request.resource.data)
+          && lobbyJoinWaiting(resource.data, request.resource.data);
+
+        // Leave the waitlist.
+        allow update: if isMember(guildId)
+          && resource.data.status == 'open'
+          && request.resource.data.status == 'open'
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.closedAt == resource.data.closedAt
+          && lobbyIdentityUnchanged(resource.data, request.resource.data)
+          && lobbyLeaveWaiting(resource.data, request.resource.data);
+
+        // Leave a confirmed slot. The host stays; the oldest waitlisted
+        // player may move up.
+        allow update: if isMember(guildId)
+          && resource.data.status == 'open'
+          && request.resource.data.status == 'open'
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.closedAt == resource.data.closedAt
+          && lobbyIdentityUnchanged(resource.data, request.resource.data)
+          && lobbyLeaveConfirmed(resource.data, request.resource.data);
+
+        // Host leaves a lobby that still has confirmed players: host passes
+        // to one of them.
+        allow update: if isMember(guildId)
+          && resource.data.status == 'open'
+          && resource.data.hostId == uid()
+          && request.resource.data.status == 'open'
+          && request.resource.data.hostId != uid()
+          && request.resource.data.hostId in request.resource.data.confirmed
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.closedAt == resource.data.closedAt
+          && lobbyIdentityUnchanged(resource.data, request.resource.data)
+          && (uid() in resource.data.confirmed)
+          && !(uid() in request.resource.data.confirmed)
+          && request.resource.data.confirmed.diff(resource.data.confirmed).removedKeys().hasOnly([uid()])
+          && request.resource.data.confirmed.diff(resource.data.confirmed).removedKeys().size() == 1
+          && request.resource.data.confirmed.size() <= resource.data.slotCount
+          && lobbyPromotionValid(resource.data, request.resource.data);
+
+        // Host leaves the last confirmed slot: the lobby closes.
+        allow update: if isMember(guildId)
+          && resource.data.status == 'open'
+          && resource.data.hostId == uid()
+          && request.resource.data.status == 'closed'
+          && request.resource.data.hostId == null
+          && request.resource.data.confirmed.size() == 0
+          && request.resource.data.waiting == resource.data.waiting
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.closedAt == request.time
+          && lobbyIdentityUnchanged(resource.data, request.resource.data);
+
+        // Host or guild admin closes the lobby. Roster is frozen.
+        allow update: if isMember(guildId)
+          && resource.data.status == 'open'
+          && (resource.data.hostId == uid() || isAdmin(guildId))
+          && request.resource.data.status == 'closed'
+          && request.resource.data.hostId == resource.data.hostId
+          && request.resource.data.confirmed == resource.data.confirmed
+          && request.resource.data.waiting == resource.data.waiting
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.closedAt == request.time
+          && lobbyIdentityUnchanged(resource.data, request.resource.data);
+
+        // A Discord server was removed. Admins clear the copy stored on the
+        // lobby; everything else stays put.
+        allow update: if isAdmin(guildId)
+          && resource.data.serverId != null
+          && request.resource.data.serverId == null
+          && request.resource.data.serverName == null
+          && request.resource.data.serverInviteUrl == null
+          && request.resource.data.hostId == resource.data.hostId
+          && request.resource.data.status == resource.data.status
+          && request.resource.data.closedAt == resource.data.closedAt
+          && request.resource.data.confirmed == resource.data.confirmed
+          && request.resource.data.waiting == resource.data.waiting
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.gameId == resource.data.gameId
+          && request.resource.data.gameName == resource.data.gameName
+          && request.resource.data.mode == resource.data.mode
+          && request.resource.data.note == resource.data.note
+          && request.resource.data.slotCount == resource.data.slotCount;
+
+        // -----------------------------------------------------------------
+        // Read-only activity feed that replaces chat.
+        // -----------------------------------------------------------------
+        match /events/{eventId} {
+          allow get, list: if isMember(guildId);
+
+          allow create: if isMember(guildId)
+            && request.resource.data.keys().hasOnly([
+              'type', 'actorId', 'actorName', 'targetId', 'targetName',
+              'detail', 'createdAt'
+            ])
+            && request.resource.data.type in [
+              'joined', 'left', 'promoted', 'hostChanged',
+              'closed', 'serverRemoved', 'nudged'
+            ]
+            && request.resource.data.actorId == uid()
+            && request.resource.data.actorName is string
+            && request.resource.data.actorName.size() >= 1
+            && request.resource.data.actorName.size() <= 80
+            && (request.resource.data.targetId == null
+                || (request.resource.data.targetId is string
+                    && request.resource.data.targetId.size() <= 128))
+            && (request.resource.data.targetName == null
+                || (request.resource.data.targetName is string
+                    && request.resource.data.targetName.size() <= 80))
+            && (request.resource.data.detail == null
+                || (request.resource.data.detail is string
+                    && request.resource.data.detail.size() <= 200))
+            && request.resource.data.createdAt == request.time;
+
+          allow update, delete: if false;
+        }
+
+        // -----------------------------------------------------------------
+        // Nudges. One document per target, so the 2 minute cooldown is
+        // enforced atomically by rules as well as by the transaction.
+        // -----------------------------------------------------------------
+        match /nudges/{targetId} {
+          allow get, list: if isMember(guildId);
+
+          allow create: if isMember(guildId)
+            && (isAdmin(guildId)
+                || get(lobbyRef(guildId, lobbyId)).data.hostId == uid())
+            && get(lobbyRef(guildId, lobbyId)).data.status == 'open'
+            && targetId in get(lobbyRef(guildId, lobbyId)).data.confirmed
+            && request.resource.data.keys().hasOnly(['by', 'at'])
+            && request.resource.data.by == uid()
+            && request.resource.data.at == request.time;
+
+          allow update: if isMember(guildId)
+            && (isAdmin(guildId)
+                || get(lobbyRef(guildId, lobbyId)).data.hostId == uid())
+            && get(lobbyRef(guildId, lobbyId)).data.status == 'open'
+            && targetId in get(lobbyRef(guildId, lobbyId)).data.confirmed
+            && request.resource.data.keys().hasOnly(['by', 'at'])
+            && request.resource.data.by == uid()
+            && request.resource.data.at == request.time
+            && request.time >= resource.data.at + duration.value(2, 'm');
+
+          allow delete: if false;
+        }
       }
 
       // -------------------------------------------------------------------

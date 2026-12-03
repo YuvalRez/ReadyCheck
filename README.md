@@ -15,8 +15,8 @@ automatically. Groups meet up in their guild's Discord server.
 | App | Next.js 16 (App Router, Turbopack), React 19, TypeScript |
 | Styling | Tailwind CSS 4 |
 | Auth | Firebase Auth — email/password + Google |
-| Data | Firestore (client SDK reads, callable functions for roster writes) |
-| Functions | Firebase Cloud Functions (Node) |
+| Data | Firestore (client SDK reads and transactional writes) |
+| Authorization | Firestore security rules (no Cloud Functions in v1) |
 | Push | Firebase Cloud Messaging (web push) |
 | Hosting | Vercel |
 
@@ -27,9 +27,9 @@ automatically. Groups meet up in their guild's Discord server.
 - [x] User profile documents + baseline Firestore rules
 - [x] Guilds, owner/admin roles, rotating invite codes
 - [x] Per-guild Discord server list with invite validation
-- [ ] Lobbies: slots, waitlist auto-promotion, host transfer, activity feed
-- [ ] Nudge button with shared 2-minute cooldown
-- [ ] Push notifications + in-app inbox
+- [x] Lobbies: slots, waitlist auto-promotion, host transfer, activity feed
+- [x] Nudge button with server-enforced 2-minute cooldown
+- [ ] Push notifications + in-app inbox (nudges currently log an event)
 - [ ] PWA install, icons, deployment
 
 ## Local development
@@ -89,7 +89,9 @@ npx firebase deploy --only firestore:rules,firestore:indexes
 src/
   app/
     (app)/                  authenticated shell
-      guilds/               guild board (next phase)
+      guilds/               guild board
+        [guildId]/          guild detail, Discord servers, members
+          lobbies/          lobby list + lobby detail
     login/                  sign in / sign up
     layout.tsx              root layout + auth provider
     page.tsx                auth-aware redirect
@@ -97,14 +99,18 @@ src/
     auth/                   auth form, route guard
     app/                    app shell / header
     brand/                  logo
+    guilds/                 Discord server + member UI
+    lobbies/                lobby forms, roster, activity feed
     providers/              Firebase auth context
-    ui/                     button, input, spinner
+    ui/                     button, input, select, textarea, dialog, spinner
   lib/
     firebase/client.ts      client SDK + emulator wiring
     firebase/admin.ts       Admin SDK (server only)
     firebase/users.ts       profile bootstrap
+    guilds/                 guild + Discord server API and hooks
+    lobbies/                lobby types, games, API, hooks
     validation/             zod schemas
-firestore.rules             authorization baseline
+firestore.rules             authorization (including lobby transactions)
 firebase.json               emulator + deploy config
 ```
 
@@ -112,8 +118,10 @@ firebase.json               emulator + deploy config
 
 - No secrets in the repo. `.env.local` is ignored; `.env.example` documents keys.
 - Firestore rules are the authorization layer — UI checks are UX only.
-- Roster mutations will go through Cloud Functions so counters and waitlist
-  promotion stay transactional.
+- Roster mutations are client-side Firestore transactions that move the whole
+  `confirmed`/`waiting` maps atomically, plus activity events in the same write.
+  Rules validate every transition; waitlist order and host choice are enforced
+  by the transaction. No Cloud Functions are required for v1.
 - Authenticated routes use a thin Server Component `page.tsx` that exports
   `instant = false` and renders a sibling client view (e.g.
   `guilds/page.tsx` → `guilds/guilds-view.tsx`). The `(app)` auth gate renders a

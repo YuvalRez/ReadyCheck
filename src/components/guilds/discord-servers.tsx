@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 
 import { AddDiscordServerForm } from "@/components/guilds/add-discord-server-form";
+import { useAuth } from "@/components/providers/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
@@ -28,6 +29,7 @@ export function DiscordServers({
   canManage: boolean;
 }) {
   const { servers, loading, error } = useGuildServers(guildId);
+  const { user } = useAuth();
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -76,13 +78,20 @@ export function DiscordServers({
   }
 
   async function handleRemove(serverId: string, name: string) {
-    if (!window.confirm(`Remove ${name} from this guild's servers?`)) return;
+    if (!user) return;
+    if (
+      !window.confirm(
+        `Remove ${name} from this guild's servers? Any lobby using it will lose its Discord link.`,
+      )
+    ) {
+      return;
+    }
 
     setActionError(null);
     setBusy(`remove:${serverId}`);
 
     try {
-      await removeGuildServer(guildId, serverId);
+      await removeGuildServer(user, guildId, serverId);
     } catch (removeError) {
       console.error("Could not remove Discord server", removeError);
       setActionError("Could not remove that server. Please try again.");

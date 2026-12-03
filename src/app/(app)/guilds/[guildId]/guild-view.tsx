@@ -16,6 +16,7 @@ import {
 
 import { DiscordServers } from "@/components/guilds/discord-servers";
 import { GuildSettingsForm } from "@/components/guilds/guild-settings-form";
+import { GuildLobbies } from "@/components/lobbies/guild-lobbies";
 import { useAuth } from "@/components/providers/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -274,6 +275,8 @@ export function GuildView({ guildId }: { guildId: string }) {
       ) : null}
 
       <DiscordServers guildId={guildId} canManage={admin} />
+
+      <GuildLobbies guildId={guildId} />
 
       <section className="mt-6">
         <div className="flex items-center justify-between gap-3">
