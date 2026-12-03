@@ -225,6 +225,7 @@ export async function requestPush(payload: PushRequest) {
       Authorization: `Bearer ${idToken}`,
     },
     body: JSON.stringify(payload),
+    keepalive: true,
   });
 
   if (!response.ok) {

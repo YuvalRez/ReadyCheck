@@ -10,6 +10,17 @@ import {
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 
+function parseServiceAccount(raw: string): Record<string, string> {
+  const trimmed = raw.trim();
+  const parsed = JSON.parse(trimmed) as Record<string, string>;
+
+  if (typeof parsed.private_key === "string") {
+    parsed.private_key = parsed.private_key.replace(/\\n/g, "\n");
+  }
+
+  return parsed;
+}
+
 function createAdminApp(): App {
   const [existing] = getApps();
   if (existing) return existing;
@@ -21,7 +32,7 @@ function createAdminApp(): App {
       process.env.FIREBASE_PROJECT_ID ??
       process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
     credential: serviceAccount
-      ? cert(JSON.parse(serviceAccount) as Record<string, string>)
+      ? cert(parseServiceAccount(serviceAccount))
       : applicationDefault(),
   });
 }
