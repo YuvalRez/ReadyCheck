@@ -1,0 +1,316 @@
+import { NextResponse, type NextRequest } from "next/server";
+import {
+  FieldValue,
+  Timestamp,
+  type DocumentReference,
+} from "firebase-admin/firestore";
+import { getMessaging } from "firebase-admin/messaging";
+import { z } from "zod";
+
+import { adminApp, adminAuth, adminDb } from "@/lib/firebase/admin";
+
+const idSchema = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[^/]+$/, "Invalid document id.");
+
+const requestSchema = z.object({
+  guildId: idSchema,
+  lobbyId: idSchema,
+  type: z.enum(["nudge", "notice"]),
+  targetId: idSchema.optional(),
+});
+
+type Device = {
+  ref: DocumentReference;
+  token: string;
+};
+
+function fail(status: number, error: string) {
+  return NextResponse.json({ error }, { status });
+}
+
+export async function POST(request: NextRequest) {
+  const authorization = request.headers.get("authorization");
+  const idToken = authorization?.startsWith("Bearer ")
+    ? authorization.slice("Bearer ".length)
+    : null;
+
+  if (!idToken) {
+    return fail(401, "Sign in again to send notifications.");
+  }
+
+  let uid: string;
+
+  try {
+    const decoded = await adminAuth.verifyIdToken(idToken);
+    uid = decoded.uid;
+  } catch (error) {
+    console.error("Push send: invalid ID token", error);
+    return fail(401, "Sign in again to send notifications.");
+  }
+
+  let body: z.infer<typeof requestSchema>;
+
+  try {
+    body = requestSchema.parse(await request.json());
+  } catch {
+    return fail(400, "Invalid notification request.");
+  }
+
+  const guildRef = adminDb.doc(`guilds/${body.guildId}`);
+  const lobbyRef = adminDb.doc(
+    `guilds/${body.guildId}/lobbies/${body.lobbyId}`,
+  );
+  const memberRef = adminDb.doc(`guilds/${body.guildId}/members/${uid}`);
+
+  const [guildSnap, lobbySnap, memberSnap] = await Promise.all([
+    guildRef.get(),
+    lobbyRef.get(),
+    memberRef.get(),
+  ]);
+
+  if (!guildSnap.exists || !lobbySnap.exists) {
+    return fail(404, "That lobby no longer exists.");
+  }
+
+  if (!memberSnap.exists) {
+    return fail(403, "You are not a member of this guild.");
+  }
+
+  const guild = guildSnap.data() ?? {};
+  const lobby = lobbySnap.data() ?? {};
+  const member = memberSnap.data() ?? {};
+
+  const role = typeof member.role === "string" ? member.role : "";
+  const isManager =
+    role === "owner" || role === "admin" || lobby.hostId === uid;
+
+  if (!isManager) {
+    return fail(403, "Only the host or a guild admin can send this notification.");
+  }
+
+  if (lobby.status !== "open") {
+    return fail(409, "This lobby is already closed.");
+  }
+
+  const confirmed = (lobby.confirmed ?? {}) as Record<string, unknown>;
+  const gameName =
+    typeof lobby.gameName === "string" ? lobby.gameName : "this lobby";
+  const guildName =
+    typeof guild.name === "string" ? guild.name : "your guild";
+  const actorName =
+    typeof member.displayName === "string" ? member.displayName : "A teammate";
+
+  let sourceRef: DocumentReference;
+  let recipients: string[];
+  let title: string;
+  let bodyText: string;
+  let targetId: string | null = null;
+
+  if (body.type === "nudge") {
+    const target = body.targetId;
+
+    if (!target) {
+      return fail(400, "Choose a player to nudge.");
+    }
+
+    if (target === uid) {
+      return fail(400, "You cannot nudge yourself.");
+    }
+
+    if (!(target in confirmed)) {
+      return fail(400, "That player is not in the confirmed roster.");
+    }
+
+    targetId = target;
+    sourceRef = adminDb.doc(
+      `guilds/${body.guildId}/lobbies/${body.lobbyId}/nudges/${target}`,
+    );
+    recipients = [target];
+    title = `${actorName} is waiting on Discord`;
+    bodyText = `Join ${gameName} now.`;
+  } else {
+    sourceRef = adminDb.doc(
+      `guilds/${body.guildId}/lobbies/${body.lobbyId}/notices/latest`,
+    );
+    recipients = Object.keys(confirmed).filter((playerId) => playerId !== uid);
+    title = `Room notice for ${gameName}`;
+    bodyText = `${actorName} is calling everyone to Discord in ${guildName}.`;
+  }
+
+  // Only send after the client transaction that recorded the nudge or notice.
+  // This stops the route from being used as a general-purpose push endpoint.
+  const sourceSnap = await sourceRef.get();
+
+  if (!sourceSnap.exists) {
+    return fail(409, "The notification was not recorded. Try again.");
+  }
+
+  const source = sourceSnap.data() ?? {};
+  const at = source.at as Timestamp | undefined;
+  const pushedAt = source.pushedAt as Timestamp | undefined;
+
+  if (
+    source.by !== uid ||
+    !at ||
+    Date.now() - at.toMillis() > 2 * 60 * 1000
+  ) {
+    return fail(409, "That notification has expired. Try again.");
+  }
+
+  if (pushedAt && pushedAt.toMillis() >= at.toMillis()) {
+    return fail(409, "That notification was already sent.");
+  }
+
+  const url = `/guilds/${body.guildId}/lobbies/${body.lobbyId}`;
+  const notificationId = `${body.type}-${body.lobbyId}-${targetId ?? "room"}-${at.toMillis()}`;
+
+  // Write the in-app inbox entries even when nobody has a push token, so the
+  // history is complete on every device.
+  if (recipients.length > 0) {
+    const inboxBatch = adminDb.batch();
+
+    for (const recipient of recipients) {
+      inboxBatch.set(
+        adminDb
+          .collection("users")
+          .doc(recipient)
+          .collection("notifications")
+          .doc(notificationId),
+        {
+          type: body.type,
+          title,
+          body: bodyText,
+          url,
+          guildId: body.guildId,
+          guildName,
+          lobbyId: body.lobbyId,
+          lobbyName: gameName,
+          actorId: uid,
+          actorName,
+          read: false,
+          createdAt: FieldValue.serverTimestamp(),
+        },
+      );
+    }
+
+    await inboxBatch.commit();
+  }
+
+  const deviceSnapshots = await Promise.all(
+    recipients.map((recipient) =>
+      adminDb.collection("devices").where("uid", "==", recipient).get(),
+    ),
+  );
+
+  const devices: Device[] = [];
+
+  for (const snapshot of deviceSnapshots) {
+    for (const entry of snapshot.docs) {
+      const token = entry.data().token;
+
+      if (typeof token === "string" && token.length > 0) {
+        devices.push({ ref: entry.ref, token });
+      }
+    }
+  }
+
+  const tokens = Array.from(new Set(devices.map((device) => device.token)));
+  const refsByToken = new Map<string, DocumentReference[]>();
+
+  for (const device of devices) {
+    const refs = refsByToken.get(device.token) ?? [];
+    refs.push(device.ref);
+    refsByToken.set(device.token, refs);
+  }
+
+  let sent = 0;
+  let failed = 0;
+
+  if (tokens.length > 0) {
+    const messaging = getMessaging(adminApp);
+    const absoluteUrl = new URL(url, request.nextUrl.origin).toString();
+
+    try {
+      for (let start = 0; start < tokens.length; start += 500) {
+        const chunk = tokens.slice(start, start + 500);
+        const response = await messaging.sendEachForMulticast({
+          tokens: chunk,
+          notification: {
+            title,
+            body: bodyText,
+          },
+          data: {
+            type: body.type,
+            guildId: body.guildId,
+            lobbyId: body.lobbyId,
+            url,
+          },
+          webpush: {
+            headers: {
+              Urgency: "high",
+            },
+            fcmOptions: {
+              link: absoluteUrl,
+            },
+            notification: {
+              // Re-alert when a newer nudge/notice replaces an older one.
+              tag: targetId
+                ? `nudge-${body.lobbyId}-${targetId}`
+                : `notice-${body.lobbyId}`,
+              renotify: true,
+            },
+          },
+        });
+
+        sent += response.successCount;
+        failed += response.failureCount;
+
+        const staleRefs: DocumentReference[] = [];
+
+        response.responses.forEach((result, index) => {
+          if (result.success) return;
+
+          const code = result.error?.code;
+
+          if (
+            code === "messaging/registration-token-not-registered" ||
+            code === "messaging/invalid-registration-token"
+          ) {
+            staleRefs.push(...(refsByToken.get(chunk[index]) ?? []));
+          }
+        });
+
+        if (staleRefs.length > 0) {
+          const cleanup = adminDb.batch();
+
+          for (const ref of staleRefs) {
+            cleanup.delete(ref);
+          }
+
+          await cleanup.commit().catch((error) => {
+            console.error("Push send: could not remove stale tokens", error);
+          });
+        }
+      }
+    } catch (error) {
+      console.error("Push send: FCM request failed", error);
+      return fail(500, "Could not send the push notification.");
+    }
+  }
+
+  // Mark the source write as delivered so a retry cannot create a second
+  // notification for the same nudge or room notice.
+  await sourceRef.update({ pushedAt: FieldValue.serverTimestamp() }).catch((error) => {
+    console.error("Push send: could not mark the source as pushed", error);
+  });
+
+  return NextResponse.json({
+    recipients: recipients.length,
+    devices: tokens.length,
+    sent,
+    failed,
+  });
+}

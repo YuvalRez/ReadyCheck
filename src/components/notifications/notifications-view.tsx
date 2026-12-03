@@ -1,0 +1,163 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { ArrowLeft, Bell, CheckCheck, Megaphone } from "lucide-react";
+
+import { PushSettings } from "@/components/notifications/push-settings";
+import { useAuth } from "@/components/providers/auth-provider";
+import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
+import {
+  markAllNotificationsRead,
+  markNotificationRead,
+  useNotifications,
+} from "@/lib/notifications/api";
+import type { AppNotification } from "@/lib/notifications/types";
+import { cn, timeAgo } from "@/lib/utils";
+
+function NotificationIcon({ notification }: { notification: AppNotification }) {
+  return (
+    <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-xl border border-border bg-surface-2 text-primary">
+      {notification.type === "notice" ? (
+        <Megaphone className="h-4 w-4" />
+      ) : (
+        <Bell className="h-4 w-4" />
+      )}
+    </span>
+  );
+}
+
+export function NotificationsView() {
+  const { user } = useAuth();
+  const { notifications, unread, loading, error } = useNotifications(user?.uid);
+  const [marking, setMarking] = useState(false);
+
+  async function handleMarkAll() {
+    if (!user || unread === 0) return;
+
+    setMarking(true);
+
+    try {
+      await markAllNotificationsRead(
+        user.uid,
+        notifications
+          .filter((notification) => !notification.read)
+          .map((notification) => notification.id),
+      );
+    } catch (markError) {
+      console.error("Could not mark notifications as read", markError);
+    } finally {
+      setMarking(false);
+    }
+  }
+
+  function handleOpen(notification: AppNotification) {
+    if (!user || notification.read) return;
+
+    markNotificationRead(user.uid, notification.id).catch((readError) => {
+      console.error("Could not mark a notification as read", readError);
+    });
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
+      <Link
+        href="/guilds"
+        className="inline-flex items-center gap-1.5 text-sm text-muted transition-colors hover:text-foreground"
+      >
+        <ArrowLeft className="h-4 w-4" />
+        All guilds
+      </Link>
+
+      <div className="mt-5 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-xs uppercase tracking-[0.22em] text-muted">
+            Inbox
+          </p>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight">
+            Notifications
+          </h1>
+          <p className="mt-1.5 text-sm text-muted">
+            Nudges and room notices from your guilds.
+          </p>
+        </div>
+
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={handleMarkAll}
+          loading={marking}
+          disabled={unread === 0}
+        >
+          {!marking ? <CheckCheck className="h-4 w-4" /> : null}
+          Mark all read
+        </Button>
+      </div>
+
+      <PushSettings />
+
+      {error ? (
+        <p
+          role="alert"
+          className="mt-6 rounded-xl border border-danger/30 bg-danger/10 px-3.5 py-2.5 text-sm text-danger"
+        >
+          {error}
+        </p>
+      ) : loading ? (
+        <div className="mt-10 flex items-center justify-center gap-3 rounded-2xl border border-border bg-surface/40 px-6 py-14 text-sm text-muted">
+          <Spinner className="h-4 w-4 text-primary" />
+          Loading notifications
+        </div>
+      ) : notifications.length === 0 ? (
+        <div className="mt-8 flex flex-col items-center rounded-2xl border border-dashed border-border bg-surface/40 px-6 py-14 text-center">
+          <span className="grid h-12 w-12 place-items-center rounded-2xl border border-border bg-surface text-muted">
+            <Bell className="h-5 w-5" />
+          </span>
+          <h2 className="mt-4 text-lg font-medium">All caught up</h2>
+          <p className="mt-1 max-w-sm text-sm text-muted">
+            Nudges and room notices will show up here. Enable push above to get
+            them when the app is in the background.
+          </p>
+        </div>
+      ) : (
+        <ol className="mt-6 divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface/50">
+          {notifications.map((notification) => (
+            <li key={notification.id}>
+              <Link
+                href={notification.url}
+                onClick={() => handleOpen(notification)}
+                className={cn(
+                  "flex items-start gap-3 px-4 py-4 transition-colors hover:bg-surface-2/70",
+                  !notification.read && "bg-primary/5",
+                )}
+              >
+                <NotificationIcon notification={notification} />
+
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium">{notification.title}</p>
+                  <p className="mt-0.5 text-sm text-muted">
+                    {notification.body}
+                  </p>
+                  <p className="mt-1.5 text-xs text-muted">
+                    {notification.guildName
+                      ? `${notification.guildName} · `
+                      : ""}
+                    {timeAgo(notification.createdAt)}
+                  </p>
+                </div>
+
+                {!notification.read ? (
+                  <span
+                    aria-label="Unread"
+                    className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary"
+                  />
+                ) : null}
+              </Link>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}

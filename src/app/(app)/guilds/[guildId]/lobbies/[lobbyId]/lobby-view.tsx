@@ -170,8 +170,15 @@ export function LobbyView({
     setNoticePending(true);
 
     try {
-      await notifyRoom(user, guildId, lobbyId);
-      setNotice("Room notification sent.");
+      const delivered = await notifyRoom(user, guildId, lobbyId);
+
+      if (delivered) {
+        setNotice("Room notification sent.");
+      } else {
+        setActionError(
+          "Room notice recorded, but push delivery failed. Check the push setup.",
+        );
+      }
     } catch (notifyError) {
       setActionError(
         notifyError instanceof LobbyError
@@ -201,8 +208,15 @@ export function LobbyView({
     setNudgePending(player.id);
 
     try {
-      await nudgePlayer(user, guildId, lobbyId, player);
-      setNotice(`Nudged ${player.displayName} to come to Discord.`);
+      const delivered = await nudgePlayer(user, guildId, lobbyId, player);
+
+      if (delivered) {
+        setNotice(`Nudged ${player.displayName} to come to Discord.`);
+      } else {
+        setActionError(
+          `Nudge recorded for ${player.displayName}, but push delivery failed. Check the push setup.`,
+        );
+      }
     } catch (nudgeError) {
       setActionError(
         nudgeError instanceof LobbyError

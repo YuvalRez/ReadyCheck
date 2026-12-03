@@ -6,9 +6,12 @@ import { LogOut } from "lucide-react";
 import { signOut } from "firebase/auth";
 
 import { Logo } from "@/components/brand/logo";
+import { NotificationBell } from "@/components/notifications/notification-bell";
+import { PushRegistrar } from "@/components/notifications/push-registrar";
 import { useAuth } from "@/components/providers/auth-provider";
 import { Button } from "@/components/ui/button";
 import { auth, useFirebaseEmulators } from "@/lib/firebase/client";
+import { unregisterFromPush } from "@/lib/notifications/api";
 import { initials } from "@/lib/utils";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -20,6 +23,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setSigningOut(true);
 
     try {
+      // Revoke this browser's push token so a signed-out device stops receiving
+      // this account's nudges. Push is re-enabled on the next sign-in when the
+      // browser still has notification permission.
+      await unregisterFromPush();
       await signOut(auth);
       router.replace("/login");
     } finally {
@@ -29,6 +36,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-svh flex-col">
+      <PushRegistrar />
       <header className="sticky top-0 z-30 border-b border-border/80 bg-background/80 backdrop-blur">
         <div className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between gap-4 px-4 sm:px-6">
           <div className="flex items-center gap-3">
@@ -41,6 +49,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2">
+            <NotificationBell />
+
             <div className="hidden items-center gap-2.5 sm:flex">
               <Avatar name={user?.displayName} photoURL={user?.photoURL} />
               <div className="leading-tight">

@@ -265,6 +265,46 @@ service cloud.firestore {
         allow delete: if signedIn()
           && (uid() == userId || isAdmin(guildId));
       }
+
+      // In-app notification history. Documents are written by the trusted
+      // send route (Admin SDK); the owner only marks them read or deletes them.
+      match /notifications/{notificationId} {
+        allow read: if signedIn() && uid() == userId;
+
+        allow update: if signedIn()
+          && uid() == userId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+          && request.resource.data.read == true;
+
+        allow delete: if signedIn() && uid() == userId;
+        allow create: if false;
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // Push devices. One document per browser, keyed by a random id kept in
+    // localStorage. Re-registering after an account switch overwrites the uid,
+    // which stops the previous account receiving notifications on this device.
+    // ---------------------------------------------------------------------
+    match /devices/{deviceId} {
+      allow get: if signedIn() && resource.data.uid == uid();
+      allow list: if false;
+
+      allow create, update: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'uid', 'token', 'userAgent', 'platform', 'updatedAt'
+        ])
+        && request.resource.data.uid == uid()
+        && request.resource.data.token is string
+        && request.resource.data.token.size() >= 100
+        && request.resource.data.token.size() <= 4096
+        && request.resource.data.userAgent is string
+        && request.resource.data.userAgent.size() <= 400
+        && request.resource.data.platform is string
+        && request.resource.data.platform.size() <= 40
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if signedIn() && resource.data.uid == uid();
     }
 
     // ---------------------------------------------------------------------

@@ -12,6 +12,7 @@ import {
 
 import { db } from "@/lib/firebase/client";
 import { displayNameFor } from "@/lib/firebase/users";
+import { requestPush } from "@/lib/notifications/api";
 import type { CreateLobbyValues } from "@/lib/validation/lobby";
 import {
   NUDGE_COOLDOWN_SECONDS,
@@ -414,12 +415,17 @@ export async function closeLobby(guildId: string, lobbyId: string) {
   }
 }
 
+/**
+ * Records the nudge, then asks the server to write the target's inbox entry and
+ * send the push. Returns whether that delivery step succeeded; a failure never
+ * rolls back the nudge or its activity event.
+ */
 export async function nudgePlayer(
   user: User,
   guildId: string,
   lobbyId: string,
   target: LobbyPlayer,
-) {
+): Promise<boolean> {
   const lobbyRef = doc(db, "guilds", guildId, "lobbies", lobbyId);
   const nudgeRef = doc(
     db,
@@ -487,13 +493,33 @@ export async function nudgePlayer(
 
     throw toLobbyError(error, "Could not nudge that player.");
   }
+
+  // The nudge is already recorded; a push failure must not undo it.
+  try {
+    await requestPush({
+      guildId,
+      lobbyId,
+      type: "nudge",
+      targetId: target.id,
+    });
+
+    return true;
+  } catch (pushError) {
+    console.warn("Could not send the nudge push", pushError);
+    return false;
+  }
 }
 
+/**
+ * Records the room notice, then asks the server to write inbox entries for the
+ * confirmed players and send the push. Returns whether that delivery step
+ * succeeded; a failure never rolls back the notice or its activity event.
+ */
 export async function notifyRoom(
   user: User,
   guildId: string,
   lobbyId: string,
-) {
+): Promise<boolean> {
   const lobbyRef = doc(db, "guilds", guildId, "lobbies", lobbyId);
   const guildRef = doc(db, "guilds", guildId);
   const noticeRef = doc(
@@ -557,5 +583,20 @@ export async function notifyRoom(
     }
 
     throw toLobbyError(error, "Could not notify the room.");
+  }
+
+  // The notice and activity event are already recorded; a push failure must
+  // not undo them.
+  try {
+    await requestPush({
+      guildId,
+      lobbyId,
+      type: "notice",
+    });
+
+    return true;
+  } catch (pushError) {
+    console.warn("Could not send the room notice push", pushError);
+    return false;
   }
 }

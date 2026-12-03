@@ -33,7 +33,7 @@ automatically. Groups meet up in their guild's Discord server.
 - [x] Lobbies: start time, custom squad size, waitlist auto-promotion, host transfer
 - [x] Lobby activity feed, room notifications, and nudge button
 - [x] Closing a lobby or losing its last confirmed player deletes it
-- [ ] Push notifications + in-app inbox (nudges and room notices log events)
+- [x] Push notifications for nudges and room notices, plus an in-app inbox
 - [ ] PWA install, icons, deployment
 
 ## Local development
@@ -56,6 +56,33 @@ In the Firebase console the project needs:
 - Authentication → Settings → **Authorised domains**: `localhost` (already
   default) plus the production domain once deployed.
 - Firestore Database created, in production mode.
+
+### Push notifications
+
+Nudges and room notices are also delivered as web push. The app writes the
+in-app inbox entry through the Admin SDK route even when a device has no push
+token, so `/notifications` stays complete.
+
+1. Firebase console → **Cloud Messaging** → **Web Push certificates** →
+   generate a key pair. Copy the public key into `.env.local` as
+   `NEXT_PUBLIC_FIREBASE_VAPID_KEY`. Public env values are baked in at build
+   time, so redeploy after changing them.
+2. Firebase console → **Project settings** → **Service accounts** → generate a
+   new private key.
+3. Add that JSON as a server-only environment variable named
+   `FIREBASE_SERVICE_ACCOUNT_JSON` (single line, with the private key's `\n`
+   escapes preserved). Add the same variable in Vercel. It is only read by
+   `/api/notifications/send`; never prefix it with `NEXT_PUBLIC_`.
+4. Republish `firestore.rules` so the new `devices` and inbox permissions are
+   live.
+5. Open **Notifications** in the app and press **Enable notifications** on the
+   device that should receive push.
+
+The nudge/notice document and lobby activity event are still written by the
+client. The API route verifies the caller's ID token, re-checks guild/lobby
+permissions, and only sends if the matching nudge or notice document was just
+written by that user. Inbox entries are written by that route, so republish the
+rules and configure the service account before expecting the bell to update.
 
 ### Emulator mode (optional)
 
@@ -97,6 +124,9 @@ src/
         [guildId]/          guild overview, members, invite code
           lobbies/          lobby list + lobby detail
           settings/         admin-only guild details, servers, games
+      notifications/        in-app inbox + push permission
+    api/notifications/      authenticated FCM send route
+    firebase-messaging-sw.js/  generated Firebase messaging service worker
     login/                  sign in / sign up
     layout.tsx              root layout + auth provider
     page.tsx                auth-aware redirect
@@ -106,6 +136,7 @@ src/
     brand/                  logo
     guilds/                 guild tabs, settings, Discord server + game UI
     lobbies/                lobby forms, roster, activity feed
+    notifications/          bell, inbox, push settings
     providers/              Firebase auth context
     ui/                     button, input, select, textarea, dialog, spinner
   lib/
@@ -114,6 +145,7 @@ src/
     firebase/users.ts       profile bootstrap
     guilds/                 guild + Discord server API and hooks
     lobbies/                lobby types, API, hooks
+    notifications/          push registration, inbox hooks, send request
     validation/             zod schemas
 firestore.rules             authorization (including lobby transactions)
 firebase.json               emulator + deploy config
@@ -129,6 +161,10 @@ firebase.json               emulator + deploy config
   by the transaction. Lobbies are deleted when closed or when the last confirmed
   player leaves. Room notification cooldowns are stored on the guild and enforced
   by rules. No Cloud Functions are required for v1.
+- Push is best-effort. The client writes the nudge/notice and activity event
+  first, then asks `/api/notifications/send` to fan out. The route verifies the
+  caller, re-checks permissions, writes inbox entries, sends FCM, and removes
+  tokens FCM reports as stale. A push failure never rolls back the in-app event.
 - Authenticated routes use a thin Server Component `page.tsx` that exports
   `instant = false` and renders a sibling client view (e.g.
   `guilds/page.tsx` → `guilds/guilds-view.tsx`). The `(app)` auth gate renders a

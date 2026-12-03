@@ -1,0 +1,288 @@
+import "client-only";
+
+import { useEffect, useState } from "react";
+import type { User } from "firebase/auth";
+import {
+  collection,
+  deleteDoc,
+  doc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  writeBatch,
+  type DocumentData,
+  type DocumentSnapshot,
+  type Timestamp,
+} from "firebase/firestore";
+
+import { auth, db, firebaseApp } from "@/lib/firebase/client";
+import type {
+  AppNotification,
+  AppNotificationType,
+  PushRequest,
+} from "./types";
+
+const VAPID_KEY = process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY;
+const DEVICE_KEY = "readycheck.push.device-id";
+
+export const pushConfigured = Boolean(VAPID_KEY);
+
+export type PushRegistrationResult =
+  | { status: "granted" }
+  | { status: "denied" }
+  | { status: "dismissed" }
+  | { status: "unsupported" }
+  | { status: "unconfigured" };
+
+function newDeviceId() {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function deviceId() {
+  const existing = window.localStorage.getItem(DEVICE_KEY);
+  if (existing) return existing;
+
+  const id = newDeviceId();
+  window.localStorage.setItem(DEVICE_KEY, id);
+  return id;
+}
+
+async function messagingSupported() {
+  try {
+    const { isSupported } = await import("firebase/messaging");
+    return await isSupported();
+  } catch {
+    return false;
+  }
+}
+
+async function messagingInstance() {
+  const { getMessaging } = await import("firebase/messaging");
+  return getMessaging(firebaseApp);
+}
+
+/**
+ * Asks for notification permission (when needed), registers the Firebase
+ * messaging service worker, and records this browser's FCM token.
+ *
+ * The token is stored in `devices/{deviceId}` rather than under the user so a
+ * shared browser can move the device from one account to another on the next
+ * sign-in.
+ */
+export async function registerForPush(
+  user: User,
+): Promise<PushRegistrationResult> {
+  if (
+    typeof window === "undefined" ||
+    !("Notification" in window) ||
+    !("serviceWorker" in navigator) ||
+    !("PushManager" in window)
+  ) {
+    return { status: "unsupported" };
+  }
+
+  if (!VAPID_KEY) {
+    return { status: "unconfigured" };
+  }
+
+  // Ask for permission before any other await: browsers only show the prompt
+  // while the click's user activation is still live.
+  if (Notification.permission !== "granted") {
+    const permission = await Notification.requestPermission();
+
+    if (permission !== "granted") {
+      return { status: permission === "denied" ? "denied" : "dismissed" };
+    }
+  }
+
+  if (!(await messagingSupported())) {
+    return { status: "unsupported" };
+  }
+
+  const registration = await navigator.serviceWorker.register(
+    "/firebase-messaging-sw.js",
+    { scope: "/" },
+  );
+  await navigator.serviceWorker.ready;
+
+  const { getToken } = await import("firebase/messaging");
+  const messaging = await messagingInstance();
+  const token = await getToken(messaging, {
+    vapidKey: VAPID_KEY,
+    serviceWorkerRegistration: registration,
+  });
+
+  if (!token) {
+    throw new Error("Firebase did not return a push registration token.");
+  }
+
+  await setDoc(doc(db, "devices", deviceId()), {
+    uid: user.uid,
+    token,
+    userAgent: navigator.userAgent.slice(0, 400),
+    platform: (navigator.platform || "web").slice(0, 40),
+    updatedAt: serverTimestamp(),
+  });
+
+  return { status: "granted" };
+}
+
+/**
+ * Removes this browser's token. Used on sign-out so a signed-out device stops
+ * receiving another account's reminders. The device id is kept so the next
+ * sign-in reuses the same document.
+ */
+export async function unregisterFromPush() {
+  if (typeof window === "undefined") return;
+
+  const id = window.localStorage.getItem(DEVICE_KEY);
+
+  if (id) {
+    try {
+      await deleteDoc(doc(db, "devices", id));
+    } catch (error) {
+      console.warn("Could not remove this device's push record", error);
+    }
+  }
+
+  try {
+    if (await messagingSupported()) {
+      const { deleteToken } = await import("firebase/messaging");
+      await deleteToken(await messagingInstance());
+    }
+  } catch (error) {
+    console.warn("Could not revoke this browser's push token", error);
+  }
+}
+
+/**
+ * Best-effort push after the Firestore transaction that recorded the nudge or
+ * room notice. The in-app event is already written, so a push failure never
+ * loses the action.
+ */
+export async function requestPush(payload: PushRequest) {
+  const user = auth.currentUser;
+  if (!user) return;
+
+  const idToken = await user.getIdToken();
+  const response = await fetch("/api/notifications/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as {
+      error?: string;
+    } | null;
+
+    throw new Error(body?.error ?? "Could not send the push notification.");
+  }
+}
+
+function toNotification(
+  snapshot: DocumentSnapshot<DocumentData>,
+): AppNotification {
+  const data = snapshot.data() ?? {};
+  const type: AppNotificationType =
+    data.type === "notice" ? "notice" : "nudge";
+
+  return {
+    id: snapshot.id,
+    type,
+    title: (data.title as string) ?? "Ready Check",
+    body: (data.body as string) ?? "",
+    url: (data.url as string) ?? "/guilds",
+    guildId: (data.guildId as string) ?? "",
+    guildName: (data.guildName as string) ?? "",
+    lobbyId: (data.lobbyId as string) ?? "",
+    lobbyName: (data.lobbyName as string) ?? "",
+    actorId: (data.actorId as string) ?? "",
+    actorName: (data.actorName as string) ?? "A teammate",
+    read: data.read === true,
+    createdAt: (data.createdAt as Timestamp | null) ?? null,
+  };
+}
+
+export function useNotifications(userId: string | undefined) {
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!userId) return;
+
+    const inboxQuery = query(
+      collection(db, "users", userId, "notifications"),
+      orderBy("createdAt", "desc"),
+      limit(50),
+    );
+
+    const unsubscribe = onSnapshot(
+      inboxQuery,
+      (snapshot) => {
+        setNotifications(snapshot.docs.map(toNotification));
+        setLoadedFor(userId);
+        setError(null);
+      },
+      (snapshotError) => {
+        console.error("Could not load notifications", snapshotError);
+        // Never keep the previous account's inbox on screen if this query fails.
+        setNotifications([]);
+        setLoadedFor(userId);
+        setError("Could not load your notifications.");
+      },
+    );
+
+    return unsubscribe;
+  }, [userId]);
+
+  // Derive the visible list instead of clearing it inside the effect: when the
+  // signed-in user changes (or signs out) the previous inbox stops rendering
+  // immediately, and loading stays true until the new snapshot arrives.
+  const current = loadedFor === userId ? notifications : [];
+
+  return {
+    notifications: current,
+    unread: current.filter((notification) => !notification.read).length,
+    loading: Boolean(userId) && loadedFor !== userId,
+    error: loadedFor === userId ? error : null,
+  };
+}
+
+export async function markNotificationRead(
+  userId: string,
+  notificationId: string,
+) {
+  await updateDoc(doc(db, "users", userId, "notifications", notificationId), {
+    read: true,
+  });
+}
+
+export async function markAllNotificationsRead(
+  userId: string,
+  notificationIds: string[],
+) {
+  if (notificationIds.length === 0) return;
+
+  const batch = writeBatch(db);
+
+  for (const notificationId of notificationIds) {
+    batch.update(doc(db, "users", userId, "notifications", notificationId), {
+      read: true,
+    });
+  }
+
+  await batch.commit();
+}

@@ -1,0 +1,195 @@
+"use client";
+
+import { useState, useSyncExternalStore } from "react";
+import { BellOff, BellRing, Check, ShieldAlert } from "lucide-react";
+
+import { useAuth } from "@/components/providers/auth-provider";
+import { Button } from "@/components/ui/button";
+import {
+  pushConfigured,
+  registerForPush,
+} from "@/lib/notifications/api";
+
+type PushState =
+  | "checking"
+  | "unsupported"
+  | "unconfigured"
+  | "denied"
+  | "off"
+  | "on";
+
+function pushState(): PushState {
+  if (
+    typeof window === "undefined" ||
+    !("Notification" in window) ||
+    !("serviceWorker" in navigator) ||
+    !("PushManager" in window)
+  ) {
+    return "unsupported";
+  }
+
+  if (!pushConfigured) {
+    return "unconfigured";
+  }
+
+  if (Notification.permission === "denied") {
+    return "denied";
+  }
+
+  return Notification.permission === "granted" ? "on" : "off";
+}
+
+function subscribeToPermission(onChange: () => void) {
+  if (
+    typeof navigator === "undefined" ||
+    !("permissions" in navigator) ||
+    typeof navigator.permissions.query !== "function"
+  ) {
+    return () => {};
+  }
+
+  let disposed = false;
+  let status: PermissionStatus | null = null;
+
+  try {
+    navigator.permissions
+      .query({ name: "notifications" as PermissionName })
+      .then((next) => {
+        if (disposed) return;
+
+        status = next;
+        next.addEventListener("change", onChange);
+      })
+      .catch(() => {
+        // Firefox and Safari do not always expose the notifications permission.
+      });
+  } catch {
+    // Some browsers throw synchronously for unsupported permission names.
+  }
+
+  return () => {
+    disposed = true;
+    status?.removeEventListener("change", onChange);
+  };
+}
+
+function serverPushState(): PushState {
+  return "checking";
+}
+
+export function PushSettings() {
+  const { user } = useAuth();
+  const liveState = useSyncExternalStore(
+    subscribeToPermission,
+    pushState,
+    serverPushState,
+  );
+  const [unsupported, setUnsupported] = useState(false);
+  const [retry, setRetry] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  // Permission can be granted while token registration still failed (for
+  // example when the rules are not deployed yet), so fall back to the enable
+  // button until a registration succeeds.
+  const state: PushState = unsupported
+    ? "unsupported"
+    : retry
+      ? "off"
+      : liveState;
+
+  async function handleEnable() {
+    if (!user) return;
+
+    setMessage(null);
+    setRetry(false);
+    setPending(true);
+
+    try {
+      const result = await registerForPush(user);
+
+      if (result.status === "granted") {
+        setMessage("Push notifications are on for this device.");
+      } else if (result.status === "dismissed") {
+        setMessage(
+          "Notification permission was dismissed. Try again when you're ready.",
+        );
+      } else if (result.status === "unsupported") {
+        setUnsupported(true);
+      }
+      // "denied" and "unconfigured" are already reflected by the live state.
+    } catch (error) {
+      console.warn("Could not enable push notifications", error);
+      setRetry(true);
+      setMessage("Could not enable push notifications. Please try again.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section className="mt-6 rounded-2xl border border-border bg-surface/60 p-5">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-border bg-surface-2 text-primary">
+            {state === "denied" || state === "unsupported" ? (
+              <BellOff className="h-4 w-4" />
+            ) : state === "on" ? (
+              <Check className="h-4 w-4 text-accent" />
+            ) : (
+              <BellRing className="h-4 w-4" />
+            )}
+          </span>
+
+          <div>
+            <h2 className="text-sm font-medium">Push notifications</h2>
+            <p className="mt-1 max-w-lg text-xs text-muted">
+              Get nudged even when Ready Check is in the background. Room notices
+              go to confirmed players; nudges go only to the player you nudge.
+            </p>
+
+            {state === "checking" ? (
+              <p className="mt-2 text-xs text-muted">Checking this browser…</p>
+            ) : state === "on" ? (
+              <p className="mt-2 text-xs text-accent">
+                Notifications are on for this device.
+              </p>
+            ) : state === "denied" ? (
+              <p className="mt-2 flex items-start gap-1.5 text-xs text-danger">
+                <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                Notifications are blocked for this site. Allow them in your
+                browser settings, then try again.
+              </p>
+            ) : state === "unsupported" ? (
+              <p className="mt-2 text-xs text-muted">
+                This browser does not support web push. On Android, use Chrome
+                with Ready Check installed or open in a tab.
+              </p>
+            ) : state === "unconfigured" ? (
+              <p className="mt-2 text-xs text-danger">
+                Push is not configured on this deployment. Add the Firebase web
+                push certificate key first.
+              </p>
+            ) : null}
+          </div>
+        </div>
+
+        {state === "off" ? (
+          <Button onClick={handleEnable} loading={pending}>
+            {!pending ? <BellRing className="h-4 w-4" /> : null}
+            Enable notifications
+          </Button>
+        ) : null}
+      </div>
+
+      {message ? (
+        <p
+          role="status"
+          className="mt-4 rounded-xl border border-border bg-surface-2 px-3.5 py-2.5 text-xs text-muted"
+        >
+          {message}
+        </p>
+      ) : null}
+    </section>
+  );
+}
