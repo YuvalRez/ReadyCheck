@@ -4,12 +4,9 @@ import { updateProfile, type User } from "firebase/auth";
 import {
   collection,
   doc,
-  FieldPath,
   getDocs,
-  query,
   serverTimestamp,
   updateDoc,
-  where,
 } from "firebase/firestore";
 
 import { db } from "@/lib/firebase/client";
@@ -51,24 +48,45 @@ export async function updateUserProfile(user: User, input: ProfileUpdate) {
     updatedAt: serverTimestamp(),
   });
 
-  await propagateProfile(user.uid, displayName, photoURL);
+  await propagateProfile(user, displayName, photoURL);
 }
 
 async function propagateProfile(
-  uid: string,
+  user: User,
   displayName: string,
   photoURL: string | null,
 ) {
-  const guilds = await getDocs(collection(db, "users", uid, "guilds"));
+  const guilds = await getDocs(collection(db, "users", user.uid, "guilds"));
 
   await Promise.allSettled(
     guilds.docs.map((guild) =>
-      syncGuildProfile(guild.id, uid, displayName, photoURL),
+      syncGuildMember(guild.id, user.uid, displayName, photoURL),
     ),
   );
+
+  // Lobby rosters cannot be refreshed under the Firestore rules: every extra
+  // lobby update clause pushes the request over Firestore's 1,000-expression
+  // budget. A trusted route reads the profile back and updates the caller's
+  // own roster entries with the Admin SDK.
+  try {
+    const token = await user.getIdToken();
+    const response = await fetch("/api/profile/sync", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+    if (!response.ok) {
+      console.warn(
+        `Could not refresh lobby rosters (${response.status})`,
+        await response.text(),
+      );
+    }
+  } catch (error) {
+    console.warn("Could not refresh lobby rosters", error);
+  }
 }
 
-async function syncGuildProfile(
+async function syncGuildMember(
   guildId: string,
   uid: string,
   displayName: string,
@@ -81,54 +99,6 @@ async function syncGuildProfile(
     });
   } catch (error) {
     console.warn(`Could not update the profile in guild ${guildId}`, error);
-  }
-
-  try {
-    const lobbies = await getDocs(
-      query(
-        collection(db, "guilds", guildId, "lobbies"),
-        where("status", "==", "open"),
-      ),
-    );
-
-    await Promise.allSettled(
-      lobbies.docs.map(async (lobby) => {
-        const data = lobby.data();
-        const confirmed = (data.confirmed ?? {}) as Record<
-          string,
-          { displayName?: unknown; photoURL?: unknown }
-        >;
-        const waiting = (data.waiting ?? {}) as Record<
-          string,
-          { displayName?: unknown; photoURL?: unknown }
-        >;
-
-        const map = confirmed[uid] ? "confirmed" : waiting[uid] ? "waiting" : null;
-        if (!map) return;
-
-        const current = (map === "confirmed" ? confirmed : waiting)[uid]!;
-        if (
-          current.displayName === displayName &&
-          (current.photoURL ?? null) === photoURL
-        ) {
-          return;
-        }
-
-        // Rules allow one roster entry (the caller's own) to change. Nested
-        // field paths keep the rest of the lobby document untouched.
-        await updateDoc(
-          lobby.ref,
-          new FieldPath(map, uid, "displayName"),
-          displayName,
-          new FieldPath(map, uid, "photoURL"),
-          photoURL,
-          "updatedAt",
-          serverTimestamp(),
-        );
-      }),
-    );
-  } catch (error) {
-    console.warn(`Could not update lobbies in guild ${guildId}`, error);
   }
 }
 

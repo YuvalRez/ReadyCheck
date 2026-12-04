@@ -118,9 +118,12 @@ each current guild member's inbox.
 The header avatar opens **Profile**, where a player can change their nickname
 and picture. Pictures are cropped to a square, resized in the browser, and saved
 as a small JPEG data URL in the profile document, so no Cloud Storage bucket or
-billing upgrade is needed. Saving updates the player's guild membership and
-every open lobby roster they are in. New joins read the profile document rather
-than the Google account's original photo.
+billing upgrade is needed. Saving updates the player's guild membership in the
+browser, then calls `/api/profile/sync` to refresh their entry in every open
+lobby roster. The lobby copies stay server-side because adding another lobby
+update clause pushes slower lobby transitions over Firestore's 1,000-expression
+limit. New joins read the profile document rather than the Google account's
+original photo.
 
 ### Install as an app
 
@@ -185,7 +188,8 @@ src/
           lobbies/          lobby list + lobby detail
           settings/         admin-only guild details, servers, games
       notifications/        in-app inbox + push permission
-    api/notifications/      authenticated FCM send route
+    api/notifications/      authenticated FCM send + cleanup routes
+    api/profile/            authenticated lobby-roster profile sync
     firebase-messaging-sw.js/  generated Firebase messaging + fetch worker
     manifest.ts              web app manifest for PWA install
     login/                  sign in / sign up
