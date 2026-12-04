@@ -83,7 +83,13 @@ no push token, so `/notifications` stays complete.
    device that should receive push.
 6. `GET /api/notifications/status` reports whether the service account parsed
    and Firestore is reachable. It never returns the key, so it is safe to open
-   in a browser when a push fails.
+   in a browser when a push fails. `GET /api/health` is a dependency-free
+   liveness check that helps separate a platform problem from an Admin SDK one.
+
+`firebase-admin` is deliberately pinned to 13.x. Version 14 pulls in
+`jwks-rsa@4` → ESM-only `jose@6`, which crashes Next serverless routes on
+Vercel with `ERR_REQUIRE_ESM` while still working locally on newer Node. Revisit
+after the Vercel runtime and bundler handle `require()` of ESM reliably.
 
 The nudge/notice document and lobby activity event are still written by the
 client. The API route verifies the caller's ID token, re-checks guild/lobby
