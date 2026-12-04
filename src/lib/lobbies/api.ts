@@ -4,10 +4,13 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
+  query,
   runTransaction,
   serverTimestamp,
   Timestamp,
   updateDoc,
+  where,
 } from "firebase/firestore";
 
 import { db } from "@/lib/firebase/client";
@@ -410,6 +413,206 @@ export async function leaveLobby(
     });
   } catch (error) {
     throw toLobbyError(error, "Could not leave that lobby.");
+  }
+}
+
+type RemovalActor = {
+  id: string;
+  displayName: string;
+};
+
+async function openLobbiesWithPlayer(guildId: string, playerId: string) {
+  const snapshot = await getDocs(
+    query(
+      collection(db, "guilds", guildId, "lobbies"),
+      where("status", "==", "open"),
+    ),
+  );
+
+  return snapshot.docs.filter((entry) => {
+    const data = entry.data();
+
+    return Boolean(
+      rawPlayers(data.confirmed)[playerId] || rawPlayers(data.waiting)[playerId],
+    );
+  });
+}
+
+/**
+ * Removes one player from one open lobby, promoting the oldest waitlisted
+ * player and handing over the host role when needed. Guild roster cleanup
+ * shares this path so a removed member can never stay stuck as a ghost player.
+ */
+async function removePlayerFromLobby(
+  guildId: string,
+  lobbyId: string,
+  playerId: string,
+  fallbackName: string,
+  actor: RemovalActor,
+  type: "left" | "removed",
+) {
+  const lobbyRef = doc(db, "guilds", guildId, "lobbies", lobbyId);
+  const events = collection(db, "guilds", guildId, "lobbies", lobbyId, "events");
+  const eventRef = doc(events);
+
+  await runTransaction(db, async (transaction) => {
+    const lobbySnap = await transaction.get(lobbyRef);
+
+    if (!lobbySnap.exists()) return;
+
+    const data = lobbySnap.data();
+    if (data.status !== "open") return;
+
+    const confirmed = rawPlayers(data.confirmed);
+    const waiting = rawPlayers(data.waiting);
+    const inConfirmed = Boolean(confirmed[playerId]);
+    const inWaiting = Boolean(waiting[playerId]);
+
+    if (!inConfirmed && !inWaiting) return;
+
+    const playerName =
+      confirmed[playerId]?.displayName ??
+      waiting[playerId]?.displayName ??
+      fallbackName;
+
+    if (inWaiting) {
+      delete waiting[playerId];
+
+      transaction.set(
+        eventRef,
+        eventData(type, actor.id, actor.displayName, playerId, playerName),
+      );
+      transaction.update(lobbyRef, {
+        waiting,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    delete confirmed[playerId];
+
+    // The last confirmed player leaving ends the lobby, matching leaveLobby.
+    if (Object.keys(confirmed).length === 0) {
+      transaction.delete(lobbyRef);
+      return;
+    }
+
+    const previousHostId = (data.hostId as string | null) ?? null;
+    let nextHostId = previousHostId;
+
+    if (nextHostId === playerId) {
+      nextHostId = oldestEntry(confirmed)?.[0] ?? null;
+    }
+
+    const promoted =
+      Object.keys(waiting).length > 0 ? oldestEntry(waiting) : null;
+
+    if (promoted) {
+      delete waiting[promoted[0]];
+      confirmed[promoted[0]] = promoted[1];
+
+      transaction.set(
+        doc(events),
+        eventData(
+          "promoted",
+          actor.id,
+          actor.displayName,
+          promoted[0],
+          promoted[1].displayName,
+        ),
+      );
+    }
+
+    transaction.set(
+      eventRef,
+      eventData(type, actor.id, actor.displayName, playerId, playerName),
+    );
+
+    if (nextHostId && nextHostId !== previousHostId) {
+      transaction.set(
+        doc(events),
+        eventData(
+          "hostChanged",
+          actor.id,
+          actor.displayName,
+          nextHostId,
+          confirmed[nextHostId]?.displayName ?? null,
+        ),
+      );
+    }
+
+    transaction.update(lobbyRef, {
+      confirmed,
+      waiting,
+      hostId: nextHostId,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+/**
+ * Clean up every open lobby before a member's guild membership is deleted, so
+ * they cannot leave ghosts behind in rosters they can no longer read.
+ */
+export async function leaveGuildLobbies(user: User, guildId: string) {
+  const actor: RemovalActor = {
+    id: user.uid,
+    displayName: displayNameFor(user),
+  };
+
+  try {
+    const lobbies = await openLobbiesWithPlayer(guildId, user.uid);
+
+    for (const lobby of lobbies) {
+      await removePlayerFromLobby(
+        guildId,
+        lobby.id,
+        user.uid,
+        actor.displayName,
+        actor,
+        "left",
+      );
+    }
+  } catch (error) {
+    throw toLobbyError(
+      error,
+      "Could not update your lobbies before leaving the guild.",
+    );
+  }
+}
+
+/**
+ * Remove a kicked member from every open lobby. Guild rules let owners and
+ * admins update a roster for exactly one removed player.
+ */
+export async function removeGuildMemberFromLobbies(
+  actorUser: User,
+  guildId: string,
+  member: { id: string; displayName: string },
+) {
+  const actor: RemovalActor = {
+    id: actorUser.uid,
+    displayName: displayNameFor(actorUser),
+  };
+
+  try {
+    const lobbies = await openLobbiesWithPlayer(guildId, member.id);
+
+    for (const lobby of lobbies) {
+      await removePlayerFromLobby(
+        guildId,
+        lobby.id,
+        member.id,
+        member.displayName,
+        actor,
+        "removed",
+      );
+    }
+  } catch (error) {
+    throw toLobbyError(
+      error,
+      "Could not remove that member from their lobbies.",
+    );
   }
 }
 

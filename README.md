@@ -31,6 +31,7 @@ automatically. Groups meet up in their guild's Discord server.
 - [x] Per-guild Discord server list with invite validation
 - [x] Per-guild game list managed from Settings
 - [x] Lobbies: start time, custom squad size, waitlist auto-promotion, host transfer
+- [x] Leaving or being removed from a guild cleans that member out of every open lobby
 - [x] Lobby activity feed, room notifications, and nudge button
 - [x] Closing a lobby or losing its last confirmed player deletes it
 - [x] Push notifications for new lobbies, nudges, and room notices, plus an in-app inbox
@@ -73,11 +74,16 @@ no push token, so `/notifications` stays complete.
 3. Add that JSON as a server-only environment variable named
    `FIREBASE_SERVICE_ACCOUNT_JSON` (single line, with the private key's `\n`
    escapes preserved). Add the same variable in Vercel. It is only read by
-   `/api/notifications/send`; never prefix it with `NEXT_PUBLIC_`.
-4. Republish `firestore.rules` so the new `devices` and inbox permissions are
-   live.
+   `/api/notifications/send`; never prefix it with `NEXT_PUBLIC_`. If a
+   dashboard keeps mangling the JSON, base64-encode the downloaded file
+   instead and set `FIREBASE_SERVICE_ACCOUNT_BASE64`; the server accepts either.
+4. Republish `firestore.rules` so the new `devices`, inbox, and roster-removal
+   permissions are live.
 5. Open **Notifications** in the app and press **Enable notifications** on the
    device that should receive push.
+6. `GET /api/notifications/status` reports whether the service account parsed
+   and Firestore is reachable. It never returns the key, so it is safe to open
+   in a browser when a push fails.
 
 The nudge/notice document and lobby activity event are still written by the
 client. The API route verifies the caller's ID token, re-checks guild/lobby
@@ -189,8 +195,11 @@ firebase.json               emulator + deploy config
   `confirmed`/`waiting` maps atomically, plus activity events in the same write.
   Rules validate every transition; waitlist order and host choice are enforced
   by the transaction. Lobbies are deleted when closed or when the last confirmed
-  player leaves. Room notification cooldowns are stored on the guild and enforced
-  by rules. No Cloud Functions are required for v1.
+  player leaves. Leaving a guild, or being removed from one, first clears the
+  member out of every open lobby (promoting a waitlisted player and handing over
+  the host role when needed), then deletes the membership. Room notification
+  cooldowns are stored on the guild and enforced by rules. No Cloud Functions
+  are required for v1.
 - Push is best-effort. The client writes the nudge/notice and activity event
   first, then asks `/api/notifications/send` to fan out. Creating a lobby asks
   the route to announce the new lobby to every member except the host, using the

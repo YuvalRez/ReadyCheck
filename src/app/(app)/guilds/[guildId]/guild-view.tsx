@@ -59,13 +59,17 @@ export function GuildView({ guildId }: { guildId: string }) {
   }
 
   async function handleRemove(memberId: string, name: string) {
+    if (!user) return;
     if (!window.confirm(`Remove ${name} from this guild?`)) return;
 
     setActionError(null);
     setBusyAction(`remove:${memberId}`);
 
     try {
-      await removeMember(guildId, memberId);
+      await removeMember(user, guildId, {
+        id: memberId,
+        displayName: name,
+      });
     } catch (removeError) {
       setActionError(
         removeError instanceof GuildError
@@ -85,7 +89,7 @@ export function GuildView({ guildId }: { guildId: string }) {
     setBusyAction("leave");
 
     try {
-      await leaveGuild(guildId, user.uid);
+      await leaveGuild(user, guildId);
     } catch (leaveError) {
       setActionError(
         leaveError instanceof GuildError

@@ -218,6 +218,43 @@ service cloud.firestore {
         );
     }
 
+    // An owner/admin removes a guild member from a roster. Exactly one player
+    // leaves; the oldest waitlisted player may take the slot, and the host role
+    // moves to a remaining confirmed player if the host was the one removed.
+    function lobbyAdminRemoval(before, after) {
+      let confirmedRemoved = after.confirmed.diff(before.confirmed).removedKeys();
+      let waitingRemoved = after.waiting.diff(before.waiting).removedKeys();
+      let waitingAdded = after.waiting.diff(before.waiting).addedKeys();
+
+      return waitingAdded.size() == 0
+        && (
+          (
+            // Only a waitlisted player was removed.
+            confirmedRemoved.size() == 0
+            && after.confirmed == before.confirmed
+            && waitingRemoved.size() == 1
+            && after.hostId == before.hostId
+          )
+          || (
+            // A confirmed player was removed.
+            confirmedRemoved.size() == 1
+            && after.confirmed.size() <= before.slotCount
+            && lobbyPromotionValid(before, after)
+            && (
+              (
+                before.hostId is string
+                && before.hostId in confirmedRemoved
+                && after.hostId in after.confirmed
+              )
+              || (
+                after.hostId == before.hostId
+                && after.hostId in after.confirmed
+              )
+            )
+          )
+        );
+    }
+
     // ---------------------------------------------------------------------
     // User profiles (and the per-user guild mirror used for cheap listing)
     // ---------------------------------------------------------------------
@@ -556,6 +593,17 @@ service cloud.firestore {
           && lobbyIdentityUnchanged(resource.data, request.resource.data)
           && lobbyLeaveConfirmed(resource.data, request.resource.data);
 
+        // An owner or admin removes a member from the roster. The member's
+        // guild membership is deleted right after this write.
+        allow update: if isMember(guildId)
+          && isAdmin(guildId)
+          && resource.data.status == 'open'
+          && request.resource.data.status == 'open'
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.closedAt == resource.data.closedAt
+          && lobbyIdentityUnchanged(resource.data, request.resource.data)
+          && lobbyAdminRemoval(resource.data, request.resource.data);
+
         // Host leaves a lobby that still has confirmed players: host passes
         // to one of them.
         allow update: if isMember(guildId)
@@ -648,7 +696,7 @@ service cloud.firestore {
               'detail', 'createdAt'
             ])
             && request.resource.data.type in [
-              'joined', 'left', 'promoted', 'hostChanged',
+              'joined', 'left', 'removed', 'promoted', 'hostChanged',
               'closed', 'serverRemoved', 'nudged', 'notified'
             ]
             && request.resource.data.actorId == uid()

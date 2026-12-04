@@ -14,6 +14,10 @@ import {
 
 import { db } from "@/lib/firebase/client";
 import { displayNameFor } from "@/lib/firebase/users";
+import {
+  leaveGuildLobbies,
+  removeGuildMemberFromLobbies,
+} from "@/lib/lobbies/api";
 import type { GuildRole } from "./types";
 
 // Ambiguous characters (I, O, 0, 1) are excluded so codes survive being read
@@ -210,15 +214,47 @@ export async function setMemberRole(
   await updateDoc(doc(db, "guilds", guildId, "members", userId), { role });
 }
 
-export async function removeMember(guildId: string, userId: string) {
+export async function removeMember(
+  actor: User,
+  guildId: string,
+  member: { id: string; displayName: string },
+) {
+  try {
+    // Clean the rosters first: once the membership is gone the removed member
+    // can no longer read or fix the lobbies they were in.
+    await removeGuildMemberFromLobbies(actor, guildId, member);
+  } catch (error) {
+    throw new GuildError(
+      error instanceof Error && error.message
+        ? error.message
+        : "Could not remove that member from their lobbies.",
+    );
+  }
+
+  await deleteMembership(guildId, member.id);
+}
+
+export async function leaveGuild(user: User, guildId: string) {
+  try {
+    // The membership document is still required by the lobby rules, so the
+    // cleanup has to run before it is deleted.
+    await leaveGuildLobbies(user, guildId);
+  } catch (error) {
+    throw new GuildError(
+      error instanceof Error && error.message
+        ? error.message
+        : "Could not update your lobbies before leaving the guild.",
+    );
+  }
+
+  await deleteMembership(guildId, user.uid);
+}
+
+async function deleteMembership(guildId: string, userId: string) {
   const batch = writeBatch(db);
   batch.delete(doc(db, "guilds", guildId, "members", userId));
   batch.delete(doc(db, "users", userId, "guilds", guildId));
   await batch.commit();
-}
-
-export async function leaveGuild(guildId: string, userId: string) {
-  await removeMember(guildId, userId);
 }
 
 const DELETE_BATCH_SIZE = 450;

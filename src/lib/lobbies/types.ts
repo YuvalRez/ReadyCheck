@@ -39,6 +39,7 @@ export type Lobby = {
 export type LobbyEventType =
   | "joined"
   | "left"
+  | "removed"
   | "promoted"
   | "hostChanged"
   | "closed"

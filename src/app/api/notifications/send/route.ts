@@ -3,11 +3,16 @@ import {
   FieldValue,
   Timestamp,
   type DocumentReference,
+  type Firestore,
 } from "firebase-admin/firestore";
 import { getMessaging } from "firebase-admin/messaging";
 import { z } from "zod";
 
-import { adminApp, adminAuth, adminDb } from "@/lib/firebase/admin";
+import {
+  getAdminApp,
+  getAdminAuth,
+  getAdminDb,
+} from "@/lib/firebase/admin";
 
 const idSchema = z
   .string()
@@ -31,8 +36,12 @@ function fail(status: number, error: string) {
   return NextResponse.json({ error }, { status });
 }
 
-async function guildRecipients(guildId: string, excludeUid: string) {
-  const memberSnapshot = await adminDb
+async function guildRecipients(
+  db: Firestore,
+  guildId: string,
+  excludeUid: string,
+) {
+  const memberSnapshot = await db
     .collection(`guilds/${guildId}/members`)
     .get();
 
@@ -42,6 +51,24 @@ async function guildRecipients(guildId: string, excludeUid: string) {
 }
 
 export async function POST(request: NextRequest) {
+  let adminApp: ReturnType<typeof getAdminApp>;
+  let adminAuth: ReturnType<typeof getAdminAuth>;
+  let adminDb: Firestore;
+
+  try {
+    adminApp = getAdminApp();
+    adminAuth = getAdminAuth();
+    adminDb = getAdminDb();
+  } catch (error) {
+    console.error("Push send: Firebase Admin is not configured", error);
+    const reason =
+      error instanceof Error && error.message
+        ? error.message
+        : "Unknown configuration error.";
+
+    return fail(503, `Push server is not configured: ${reason}`);
+  }
+
   const authorization = request.headers.get("authorization");
   const idToken = authorization?.startsWith("Bearer ")
     ? authorization.slice("Bearer ".length)
@@ -153,7 +180,7 @@ export async function POST(request: NextRequest) {
       return fail(409, "That lobby is no longer new.");
     }
 
-    recipients = await guildRecipients(body.guildId, uid);
+    recipients = await guildRecipients(adminDb, body.guildId, uid);
     sourceMillis = createdAt.toMillis();
     title = `New ${gameName} lobby`;
     bodyText = `${actorName} is looking for players in ${guildName}.`;
@@ -186,7 +213,7 @@ export async function POST(request: NextRequest) {
       sourceRef = adminDb.doc(
         `guilds/${body.guildId}/lobbies/${body.lobbyId}/notices/latest`,
       );
-      recipients = await guildRecipients(body.guildId, uid);
+      recipients = await guildRecipients(adminDb, body.guildId, uid);
 
       const slotCount = typeof lobby.slotCount === "number" ? lobby.slotCount : 0;
       const openSlots = Math.max(0, slotCount - Object.keys(confirmed).length);

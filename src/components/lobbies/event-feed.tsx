@@ -6,6 +6,7 @@ import {
   LogOut,
   Megaphone,
   ServerOff,
+  UserMinus,
   X,
 } from "lucide-react";
 
@@ -16,6 +17,7 @@ import { timeAgo } from "@/lib/utils";
 const ICONS: Record<LobbyEventType, React.ReactNode> = {
   joined: <LogIn className="h-3.5 w-3.5" />,
   left: <LogOut className="h-3.5 w-3.5" />,
+  removed: <UserMinus className="h-3.5 w-3.5 text-danger" />,
   promoted: <ArrowUp className="h-3.5 w-3.5 text-accent" />,
   hostChanged: <Crown className="h-3.5 w-3.5 text-amber-300" />,
   closed: <X className="h-3.5 w-3.5" />,
@@ -32,6 +34,8 @@ function describe(event: LobbyEvent) {
         : `${event.actorName} joined`;
     case "left":
       return `${event.actorName} left`;
+    case "removed":
+      return `${event.targetName ?? "A player"} was removed from the guild`;
     case "promoted":
       return `${event.targetName ?? "A player"} moved up from the waitlist`;
     case "hostChanged":
