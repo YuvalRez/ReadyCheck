@@ -14,8 +14,11 @@ import {
 } from "firebase/firestore";
 
 import { db } from "@/lib/firebase/client";
-import { displayNameFor } from "@/lib/firebase/users";
-import { requestPush } from "@/lib/notifications/api";
+import { loadUserProfile } from "@/lib/firebase/users";
+import {
+  requestNotificationCleanup,
+  requestPush,
+} from "@/lib/notifications/api";
 import type { CreateLobbyValues } from "@/lib/validation/lobby";
 import {
   NUDGE_COOLDOWN_SECONDS,
@@ -131,7 +134,8 @@ export async function createLobby(
   const eventRef = doc(
     collection(db, "guilds", guildId, "lobbies", lobbyRef.id, "events"),
   );
-  const actorName = displayNameFor(user);
+  const profile = await loadUserProfile(user);
+  const actorName = profile.displayName;
 
   try {
     await runTransaction(db, async (transaction) => {
@@ -167,7 +171,7 @@ export async function createLobby(
 
       const host: RawPlayer = {
         displayName: actorName,
-        photoURL: user.photoURL ?? null,
+        photoURL: profile.photoURL,
         joinedAt: serverTimestamp() as unknown as Timestamp,
       };
 
@@ -238,7 +242,8 @@ export async function joinLobby(
   const eventRef = doc(
     collection(db, "guilds", guildId, "lobbies", lobbyId, "events"),
   );
-  const actorName = displayNameFor(user);
+  const profile = await loadUserProfile(user);
+  const actorName = profile.displayName;
 
   try {
     return await runTransaction(db, async (transaction) => {
@@ -263,7 +268,7 @@ export async function joinLobby(
       const full = Object.keys(confirmed).length >= slotCount;
       const entry: RawPlayer = {
         displayName: actorName,
-        photoURL: user.photoURL ?? null,
+        photoURL: profile.photoURL,
         joinedAt: serverTimestamp() as unknown as Timestamp,
       };
 
@@ -305,10 +310,10 @@ export async function leaveLobby(
 ) {
   const lobbyRef = doc(db, "guilds", guildId, "lobbies", lobbyId);
   const events = collection(db, "guilds", guildId, "lobbies", lobbyId, "events");
-  const actorName = displayNameFor(user);
+  const actorName = (await loadUserProfile(user)).displayName;
 
   try {
-    return await runTransaction(db, async (transaction) => {
+    const result = await runTransaction(db, async (transaction) => {
       const lobbySnap = await transaction.get(lobbyRef);
 
       if (!lobbySnap.exists()) return { left: false };
@@ -411,6 +416,12 @@ export async function leaveLobby(
 
       return { left: true, deleted: false };
     });
+
+    if ("deleted" in result && result.deleted) {
+      await cleanupLobbyNotifications(guildId, lobbyId);
+    }
+
+    return result;
   } catch (error) {
     throw toLobbyError(error, "Could not leave that lobby.");
   }
@@ -454,8 +465,11 @@ async function removePlayerFromLobby(
   const lobbyRef = doc(db, "guilds", guildId, "lobbies", lobbyId);
   const events = collection(db, "guilds", guildId, "lobbies", lobbyId, "events");
   const eventRef = doc(events);
+  let deleted = false;
 
   await runTransaction(db, async (transaction) => {
+    deleted = false;
+
     const lobbySnap = await transaction.get(lobbyRef);
 
     if (!lobbySnap.exists()) return;
@@ -494,6 +508,7 @@ async function removePlayerFromLobby(
     // The last confirmed player leaving ends the lobby, matching leaveLobby.
     if (Object.keys(confirmed).length === 0) {
       transaction.delete(lobbyRef);
+      deleted = true;
       return;
     }
 
@@ -548,6 +563,10 @@ async function removePlayerFromLobby(
       updatedAt: serverTimestamp(),
     });
   });
+
+  if (deleted) {
+    await cleanupLobbyNotifications(guildId, lobbyId);
+  }
 }
 
 /**
@@ -557,7 +576,7 @@ async function removePlayerFromLobby(
 export async function leaveGuildLobbies(user: User, guildId: string) {
   const actor: RemovalActor = {
     id: user.uid,
-    displayName: displayNameFor(user),
+    displayName: (await loadUserProfile(user)).displayName,
   };
 
   try {
@@ -592,7 +611,7 @@ export async function removeGuildMemberFromLobbies(
 ) {
   const actor: RemovalActor = {
     id: actorUser.uid,
-    displayName: displayNameFor(actorUser),
+    displayName: (await loadUserProfile(actorUser)).displayName,
   };
 
   try {
@@ -616,6 +635,20 @@ export async function removeGuildMemberFromLobbies(
   }
 }
 
+/**
+ * Closed lobbies have no useful destination for their inbox entries, so the
+ * server removes every notification that points at them. Cleanup is
+ * best-effort: the lobby is already gone and the inbox has its own delete
+ * control if this call fails.
+ */
+async function cleanupLobbyNotifications(guildId: string, lobbyId: string) {
+  try {
+    await requestNotificationCleanup(guildId, lobbyId);
+  } catch (error) {
+    console.warn("Could not remove notifications for the closed lobby", error);
+  }
+}
+
 export async function closeLobby(guildId: string, lobbyId: string) {
   try {
     // Closed lobbies are removed outright. Subcollection documents are left
@@ -628,6 +661,8 @@ export async function closeLobby(guildId: string, lobbyId: string) {
 
     throw toLobbyError(error, "Could not close that lobby.");
   }
+
+  await cleanupLobbyNotifications(guildId, lobbyId);
 }
 
 /**
@@ -654,7 +689,7 @@ export async function nudgePlayer(
   const eventRef = doc(
     collection(db, "guilds", guildId, "lobbies", lobbyId, "events"),
   );
-  const actorName = displayNameFor(user);
+  const actorName = (await loadUserProfile(user)).displayName;
 
   try {
     await runTransaction(db, async (transaction) => {
@@ -749,7 +784,7 @@ export async function notifyRoom(
   const eventRef = doc(
     collection(db, "guilds", guildId, "lobbies", lobbyId, "events"),
   );
-  const actorName = displayNameFor(user);
+  const actorName = (await loadUserProfile(user)).displayName;
 
   try {
     await runTransaction(db, async (transaction) => {

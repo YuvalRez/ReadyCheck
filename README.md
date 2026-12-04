@@ -25,6 +25,7 @@ automatically. Groups meet up in their guild's Discord server.
 - [x] Next.js scaffold, dark UI shell, route protection
 - [x] Email/password + Google authentication (emulator-ready)
 - [x] User profile documents + baseline Firestore rules
+- [x] Editable nickname and cropped avatar that sync into guilds and open lobbies
 - [x] Guilds, owner/admin roles, rotating invite codes
 - [x] Guild tabs: Overview, Lobbies, and admin-only Settings
 - [x] Owner-only guild deletion with typed confirmation
@@ -33,8 +34,8 @@ automatically. Groups meet up in their guild's Discord server.
 - [x] Lobbies: start time, custom squad size, waitlist auto-promotion, host transfer
 - [x] Leaving or being removed from a guild cleans that member out of every open lobby
 - [x] Lobby activity feed, room notifications, and nudge button
-- [x] Closing a lobby or losing its last confirmed player deletes it
-- [x] Push notifications for new lobbies, nudges, and room notices, plus an in-app inbox
+- [x] Closing a lobby or losing its last confirmed player deletes it and its inbox entries
+- [x] Push notifications for new lobbies, nudges, and room notices, plus an in-app inbox with read and remove controls
 - [x] PWA manifest, icons, and install support
 - [ ] Deploy to Vercel and verify push on a real device
 
@@ -98,11 +99,28 @@ written by that user (or, for a lobby announcement, the lobby itself was just
 created by that host). Inbox entries are written by that route, so republish the
 rules and configure the service account before expecting the bell to update.
 Players can turn push off for one device from **Notifications** without changing
-the browser-wide permission. Inbox entries can be marked read individually
-without opening the lobby. When the app is already open, Firebase forwards the
-message to the page instead of displaying it, so the page shows the OS
-notification through the service worker; clicking it focuses the app and opens
-the lobby.
+the browser-wide permission. Inbox entries can be marked read or removed
+individually without opening the lobby. When the app is already open, Firebase
+forwards the message to the page instead of displaying it, so the page shows the
+OS notification through the service worker; clicking it focuses the app and
+opens the lobby.
+
+Closing a lobby (or losing its last confirmed player) asks
+`/api/notifications/cleanup` to delete every inbox entry that points at it. The
+Admin SDK bypasses security rules. It only runs once the lobby document is gone,
+so a stale send cannot recreate an entry for a closed room. The route prefers a
+collection-group query over `notifications.lobbyId`; deploy
+`firestore.indexes.json` for that index, otherwise it falls back to querying
+each current guild member's inbox.
+
+### Profile
+
+The header avatar opens **Profile**, where a player can change their nickname
+and picture. Pictures are cropped to a square, resized in the browser, and saved
+as a small JPEG data URL in the profile document, so no Cloud Storage bucket or
+billing upgrade is needed. Saving updates the player's guild membership and
+every open lobby roster they are in. New joins read the profile document rather
+than the Google account's original photo.
 
 ### Install as an app
 

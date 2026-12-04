@@ -423,3 +423,42 @@ export async function markAllNotificationsRead(
 
   await batch.commit();
 }
+
+export async function deleteNotification(
+  userId: string,
+  notificationId: string,
+) {
+  await deleteDoc(doc(db, "users", userId, "notifications", notificationId));
+}
+
+/**
+ * Asks the server to remove every inbox entry that points at a lobby. Only
+ * works after the lobby document is gone, which means no new notification can
+ * be written for it.
+ */
+export async function requestNotificationCleanup(
+  guildId: string,
+  lobbyId: string,
+) {
+  const user = auth.currentUser;
+  if (!user) return;
+
+  const idToken = await user.getIdToken();
+  const response = await fetch("/api/notifications/cleanup", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ guildId, lobbyId }),
+    keepalive: true,
+  });
+
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as {
+      error?: string;
+    } | null;
+
+    throw new Error(body?.error ?? "Could not clean up lobby notifications.");
+  }
+}

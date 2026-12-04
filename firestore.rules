@@ -54,6 +54,14 @@ service cloud.firestore {
         || (description is string && description.size() <= 200);
     }
 
+    // Google avatars are short URLs; custom avatars are small resized JPEG
+    // data URLs. A lobby copies one per player, so the cap has to leave room
+    // for a full 50-player waitlist inside Firestore's 1 MiB document limit.
+    function validPhotoURL(photoURL) {
+      return photoURL == null
+        || (photoURL is string && photoURL.size() <= 12000);
+    }
+
     function validInviteCode(code) {
       return code is string && code.size() == 8;
     }
@@ -63,7 +71,7 @@ service cloud.firestore {
         && data.displayName is string
         && data.displayName.size() >= 2
         && data.displayName.size() <= 32
-        && (data.photoURL == null || data.photoURL is string)
+        && validPhotoURL(data.photoURL)
         && data.joinedAt == request.time;
     }
 
@@ -103,7 +111,7 @@ service cloud.firestore {
       return player.displayName is string
         && player.displayName.size() >= 1
         && player.displayName.size() <= 80
-        && (player.photoURL == null || player.photoURL is string)
+        && validPhotoURL(player.photoURL)
         && player.joinedAt == request.time;
     }
 
@@ -255,6 +263,23 @@ service cloud.firestore {
         );
     }
 
+    // A player renamed themselves or changed their picture. Exactly their own
+    // roster entry may change; everything else about the lobby stays frozen.
+    function lobbyProfileEntryUpdate(beforeMap, afterMap) {
+      let changed = afterMap.diff(beforeMap).changedKeys();
+
+      return afterMap.size() == beforeMap.size()
+        && (uid() in beforeMap)
+        && (uid() in afterMap)
+        && changed.size() == 1
+        && changed.hasOnly([uid()])
+        && afterMap[uid()].joinedAt == beforeMap[uid()].joinedAt
+        && afterMap[uid()].displayName is string
+        && afterMap[uid()].displayName.size() >= 1
+        && afterMap[uid()].displayName.size() <= 32
+        && validPhotoURL(afterMap[uid()].photoURL);
+    }
+
     // ---------------------------------------------------------------------
     // User profiles (and the per-user guild mirror used for cheap listing)
     // ---------------------------------------------------------------------
@@ -269,7 +294,8 @@ service cloud.firestore {
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.displayName is string
         && request.resource.data.displayName.size() >= 2
-        && request.resource.data.displayName.size() <= 32;
+        && request.resource.data.displayName.size() <= 32
+        && validPhotoURL(request.resource.data.photoURL);
 
       allow update: if signedIn()
         && uid() == userId
@@ -280,6 +306,7 @@ service cloud.firestore {
         && request.resource.data.displayName is string
         && request.resource.data.displayName.size() >= 2
         && request.resource.data.displayName.size() <= 32
+        && validPhotoURL(request.resource.data.photoURL)
         && request.resource.data.createdAt == resource.data.createdAt;
 
       allow delete: if false;
@@ -432,8 +459,7 @@ service cloud.firestore {
           && request.resource.data.displayName is string
           && request.resource.data.displayName.size() >= 2
           && request.resource.data.displayName.size() <= 32
-          && (request.resource.data.photoURL == null
-              || request.resource.data.photoURL is string);
+          && validPhotoURL(request.resource.data.photoURL);
 
         // Leave (self, never the owner), or be removed by an owner/admin.
         allow delete: if signedIn()
@@ -656,6 +682,36 @@ service cloud.firestore {
           && (request.resource.data.startsAt == null
               || request.resource.data.startsAt is timestamp)
           && request.resource.data.updatedAt == request.time;
+
+        // A player refreshed their own nickname or avatar in a lobby they are
+        // already in. No slots move and no other player changes.
+        allow update: if isMember(guildId)
+          && resource.data.status == 'open'
+          && request.resource.data.status == 'open'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'confirmed', 'waiting', 'updatedAt'
+          ])
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.hostId == resource.data.hostId
+          && request.resource.data.closedAt == resource.data.closedAt
+          && lobbyIdentityUnchanged(resource.data, request.resource.data)
+          && (
+            (
+              request.resource.data.waiting == resource.data.waiting
+              && lobbyProfileEntryUpdate(
+                resource.data.confirmed,
+                request.resource.data.confirmed
+              )
+            )
+            ||
+            (
+              request.resource.data.confirmed == resource.data.confirmed
+              && lobbyProfileEntryUpdate(
+                resource.data.waiting,
+                request.resource.data.waiting
+              )
+            )
+          );
 
         // A lobby is deleted when it is closed or when its last confirmed
         // player leaves. The host does the former and the latter in one step.

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { LogOut } from "lucide-react";
 import { signOut } from "firebase/auth";
@@ -13,12 +14,17 @@ import { InstallApp } from "@/components/pwa/install-app";
 import { Button } from "@/components/ui/button";
 import { auth, useFirebaseEmulators } from "@/lib/firebase/client";
 import { unregisterFromPush } from "@/lib/notifications/api";
+import { useUserProfile } from "@/lib/profile/hooks";
 import { initials } from "@/lib/utils";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
+  const { profile } = useUserProfile(user?.uid);
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
+
+  const displayName = profile?.displayName ?? user?.displayName ?? "Player";
+  const photoURL = profile ? profile.photoURL : user?.photoURL;
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -53,17 +59,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <InstallApp />
             <NotificationBell />
 
-            <div className="hidden items-center gap-2.5 sm:flex">
-              <Avatar name={user?.displayName} photoURL={user?.photoURL} />
-              <div className="leading-tight">
-                <p className="max-w-40 truncate text-sm font-medium">
-                  {user?.displayName ?? "Player"}
-                </p>
-                <p className="max-w-40 truncate text-xs text-muted">
+            <Link
+              href="/profile"
+              aria-label="Edit your profile"
+              className="flex items-center gap-2.5 rounded-xl p-1 transition-colors hover:bg-surface-2"
+            >
+              <Avatar name={displayName} photoURL={photoURL} />
+              <span className="hidden leading-tight sm:block">
+                <span className="block max-w-40 truncate text-sm font-medium">
+                  {displayName}
+                </span>
+                <span className="block max-w-40 truncate text-xs text-muted">
                   {user?.email}
-                </p>
-              </div>
-            </div>
+                </span>
+              </span>
+            </Link>
 
             <Button
               variant="ghost"

@@ -13,7 +13,7 @@ import {
 } from "firebase/firestore";
 
 import { db } from "@/lib/firebase/client";
-import { displayNameFor } from "@/lib/firebase/users";
+import { loadUserProfile } from "@/lib/firebase/users";
 import { DiscordInviteError, resolveDiscordInvite } from "./discord";
 import type { GuildServer } from "./types";
 
@@ -102,7 +102,7 @@ export async function removeGuildServer(
   );
 
   const batch = writeBatch(db);
-  const actorName = displayNameFor(user);
+  const actorName = (await loadUserProfile(user)).displayName;
 
   batch.delete(serverRef);
 

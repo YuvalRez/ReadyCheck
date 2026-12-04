@@ -13,7 +13,7 @@ import {
 } from "firebase/firestore";
 
 import { db } from "@/lib/firebase/client";
-import { displayNameFor } from "@/lib/firebase/users";
+import { loadUserProfile } from "@/lib/firebase/users";
 import {
   leaveGuildLobbies,
   removeGuildMemberFromLobbies,
@@ -55,7 +55,8 @@ export async function createGuild(user: User, input: CreateGuildInput) {
   const memberRef = doc(db, "guilds", guildRef.id, "members", user.uid);
   const mirrorRef = doc(db, "users", user.uid, "guilds", guildRef.id);
 
-  const displayName = displayNameFor(user);
+  const profile = await loadUserProfile(user);
+  const displayName = profile.displayName;
   const description = input.description?.trim() || null;
 
   try {
@@ -80,7 +81,7 @@ export async function createGuild(user: User, input: CreateGuildInput) {
       transaction.set(memberRef, {
         role: "owner",
         displayName,
-        photoURL: user.photoURL ?? null,
+        photoURL: profile.photoURL,
         joinedAt: serverTimestamp(),
       });
 
@@ -118,7 +119,7 @@ export async function joinGuildWithCode(user: User, rawCode: string) {
   const joinRef = doc(db, "guilds", guildId, "joins", user.uid);
   const mirrorRef = doc(db, "users", user.uid, "guilds", guildId);
 
-  const displayName = displayNameFor(user);
+  const profile = await loadUserProfile(user);
   let alreadyMember = false;
 
   try {
@@ -137,8 +138,8 @@ export async function joinGuildWithCode(user: User, rawCode: string) {
 
       transaction.set(memberRef, {
         role: "member",
-        displayName,
-        photoURL: user.photoURL ?? null,
+        displayName: profile.displayName,
+        photoURL: profile.photoURL,
         joinedAt: serverTimestamp(),
       });
 

@@ -4,14 +4,24 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getDoc, doc } from "firebase/firestore";
-import { ArrowLeft, Bell, Check, CheckCheck, Megaphone, Swords } from "lucide-react";
+import {
+  ArrowLeft,
+  Bell,
+  Check,
+  CheckCheck,
+  Megaphone,
+  Swords,
+  Trash2,
+} from "lucide-react";
 
 import { PushSettings } from "@/components/notifications/push-settings";
 import { useAuth } from "@/components/providers/auth-provider";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { db } from "@/lib/firebase/client";
 import {
+  deleteNotification,
   markAllNotificationsRead,
   markNotificationRead,
   useNotifications,
@@ -39,6 +49,11 @@ export function NotificationsView() {
   const { notifications, unread, loading, error } = useNotifications(user?.uid);
   const [marking, setMarking] = useState(false);
   const [markingId, setMarkingId] = useState<string | null>(null);
+  const [pendingRemove, setPendingRemove] = useState<AppNotification | null>(
+    null,
+  );
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
 
   async function handleMarkAll() {
     if (!user || unread === 0) return;
@@ -71,6 +86,28 @@ export function NotificationsView() {
       console.error("Could not mark a notification as read", markError);
     } finally {
       setMarkingId(null);
+    }
+  }
+
+  function requestRemove(notification: AppNotification) {
+    setRemoveError(null);
+    setPendingRemove(notification);
+  }
+
+  async function handleRemove() {
+    if (!user || !pendingRemove) return;
+
+    setRemoving(true);
+    setRemoveError(null);
+
+    try {
+      await deleteNotification(user.uid, pendingRemove.id);
+      setPendingRemove(null);
+    } catch (removeFailure) {
+      console.error("Could not remove a notification", removeFailure);
+      setRemoveError("Could not remove that notification. Please try again.");
+    } finally {
+      setRemoving(false);
     }
   }
 
@@ -231,8 +268,8 @@ export function NotificationsView() {
                   ) : null}
                 </Link>
 
-                {!notification.read ? (
-                  <div className="flex shrink-0 items-center pr-2">
+                <div className="flex shrink-0 items-center gap-1 pr-2">
+                  {!notification.read ? (
                     <Button
                       variant="ghost"
                       size="sm"
@@ -246,13 +283,70 @@ export function NotificationsView() {
                       ) : null}
                       <span className="hidden sm:inline">Mark read</span>
                     </Button>
-                  </div>
-                ) : null}
+                  ) : null}
+
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => requestRemove(notification)}
+                    aria-label={`Remove "${notification.title}"`}
+                    title="Remove notification"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    <span className="hidden sm:inline">Remove</span>
+                  </Button>
+                </div>
               </div>
             </li>
           ))}
         </ol>
       )}
+
+      <Dialog
+        open={pendingRemove !== null}
+        onClose={() => {
+          if (removing) return;
+          setPendingRemove(null);
+          setRemoveError(null);
+        }}
+        title="Remove this notification?"
+        description={
+          pendingRemove
+            ? `"${pendingRemove.title}" will be removed from your inbox. This cannot be undone.`
+            : undefined
+        }
+      >
+        {removeError ? (
+          <p
+            role="alert"
+            className="mb-4 rounded-xl border border-danger/30 bg-danger/10 px-3.5 py-2.5 text-sm text-danger"
+          >
+            {removeError}
+          </p>
+        ) : null}
+
+        <div className="flex justify-end gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => {
+              setPendingRemove(null);
+              setRemoveError(null);
+            }}
+            disabled={removing}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="danger"
+            onClick={() => void handleRemove()}
+            loading={removing}
+          >
+            Remove
+          </Button>
+        </div>
+      </Dialog>
     </div>
   );
 }
