@@ -2,6 +2,7 @@ import "client-only";
 
 import { useEffect, useState } from "react";
 import type { User } from "firebase/auth";
+import type { MessagePayload } from "firebase/messaging";
 import {
   collection,
   deleteDoc,
@@ -122,6 +123,65 @@ async function messagingSupported() {
 async function messagingInstance() {
   const { getMessaging } = await import("firebase/messaging");
   return getMessaging(firebaseApp);
+}
+
+/**
+ * FCM auto-displays a `notification` payload only when the app has no visible
+ * client. While Ready Check is open the service worker forwards the message to
+ * the page instead, so show the OS notification ourselves. Android Chrome
+ * forbids `new Notification()`, so go through the service worker registration.
+ *
+ * Returns an unsubscribe function; call it when the app shell unmounts.
+ */
+export async function listenForForegroundPush() {
+  if (
+    typeof window === "undefined" ||
+    !("Notification" in window) ||
+    !("serviceWorker" in navigator)
+  ) {
+    return () => {};
+  }
+
+  if (!(await messagingSupported())) {
+    return () => {};
+  }
+
+  const { onMessage } = await import("firebase/messaging");
+  const messaging = await messagingInstance();
+
+  return onMessage(messaging, (payload) => {
+    void showForegroundNotification(payload);
+  });
+}
+
+async function showForegroundNotification(payload: MessagePayload) {
+  if (Notification.permission !== "granted") return;
+
+  const title = payload.notification?.title ?? "Ready Check";
+  const body = payload.notification?.body ?? "";
+  const data = payload.data ?? {};
+  const url =
+    typeof data.url === "string" && data.url.startsWith("/")
+      ? data.url
+      : "/notifications";
+
+  try {
+    const registration = await navigator.serviceWorker.ready;
+
+    await registration.showNotification(title, {
+      body,
+      icon: "/icons/icon-192.png",
+      // Replace the previous reminder for the same lobby instead of stacking.
+      tag: data.lobbyId
+        ? `${data.type ?? "ready-check"}-${data.lobbyId}`
+        : "ready-check",
+      // The service worker's click handler reads this. Do not reuse FCM_MSG:
+      // Firebase's own handler focuses a window without navigating it.
+      data: { readyCheckUrl: url },
+    });
+  } catch (error) {
+    console.warn("Could not show the foreground push notification", error);
+  }
 }
 
 /**

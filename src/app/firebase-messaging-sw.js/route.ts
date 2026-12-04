@@ -29,6 +29,47 @@ try {
   console.error("Ready Check push worker could not start", error);
 }
 
+// Notifications shown by the page for foreground messages carry a
+// readyCheckUrl. Focus an existing app window and navigate it there, or open a
+// new one. Background notifications keep using Firebase's own click handler.
+self.addEventListener("notificationclick", (event) => {
+  const data = event.notification.data;
+  const url = data && data.readyCheckUrl;
+
+  if (typeof url !== "string" || !url) return;
+
+  event.notification.close();
+
+  event.waitUntil(
+    (async () => {
+      const target = new URL(url, self.location.origin);
+      const windows = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+      const existing = windows.find((client) => {
+        try {
+          return new URL(client.url).origin === target.origin;
+        } catch {
+          return false;
+        }
+      });
+
+      if (existing) {
+        try {
+          await existing.focus();
+          await existing.navigate(target.href);
+          return;
+        } catch {
+          // Fall through and open a fresh window below.
+        }
+      }
+
+      await self.clients.openWindow(target.href);
+    })(),
+  );
+});
+
 // A fetch handler keeps the app installable as a PWA. Every request is
 // online-only, so the handler deliberately lets the network serve it.
 self.addEventListener("fetch", () => {});

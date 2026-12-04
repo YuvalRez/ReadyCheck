@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getDoc, doc } from "firebase/firestore";
-import { ArrowLeft, Bell, CheckCheck, Megaphone, Swords } from "lucide-react";
+import { ArrowLeft, Bell, Check, CheckCheck, Megaphone, Swords } from "lucide-react";
 
 import { PushSettings } from "@/components/notifications/push-settings";
 import { useAuth } from "@/components/providers/auth-provider";
@@ -38,6 +38,7 @@ export function NotificationsView() {
   const router = useRouter();
   const { notifications, unread, loading, error } = useNotifications(user?.uid);
   const [marking, setMarking] = useState(false);
+  const [markingId, setMarkingId] = useState<string | null>(null);
 
   async function handleMarkAll() {
     if (!user || unread === 0) return;
@@ -55,6 +56,21 @@ export function NotificationsView() {
       console.error("Could not mark notifications as read", markError);
     } finally {
       setMarking(false);
+    }
+  }
+
+  /** Clear the unread badge without leaving the inbox. */
+  async function handleMarkRead(notification: AppNotification) {
+    if (!user || notification.read) return;
+
+    setMarkingId(notification.id);
+
+    try {
+      await markNotificationRead(user.uid, notification.id);
+    } catch (markError) {
+      console.error("Could not mark a notification as read", markError);
+    } finally {
+      setMarkingId(null);
     }
   }
 
@@ -167,50 +183,72 @@ export function NotificationsView() {
         <ol className="mt-6 divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface/50">
           {notifications.map((notification) => (
             <li key={notification.id}>
-              <Link
-                href={notification.url}
-                onClick={(event) => {
-                  // Keep normal open-in-new-tab behaviour for modifier clicks.
-                  if (
-                    event.metaKey ||
-                    event.ctrlKey ||
-                    event.shiftKey ||
-                    event.altKey ||
-                    event.button !== 0
-                  ) {
-                    return;
-                  }
-
-                  event.preventDefault();
-                  void handleOpen(notification);
-                }}
+              <div
                 className={cn(
-                  "flex items-start gap-3 px-4 py-4 transition-colors hover:bg-surface-2/70",
+                  "flex items-stretch transition-colors hover:bg-surface-2/70",
                   !notification.read && "bg-primary/5",
                 )}
               >
-                <NotificationIcon notification={notification} />
+                <Link
+                  href={notification.url}
+                  onClick={(event) => {
+                    // Keep normal open-in-new-tab behaviour for modifier clicks.
+                    if (
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey ||
+                      event.button !== 0
+                    ) {
+                      return;
+                    }
 
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium">{notification.title}</p>
-                  <p className="mt-0.5 text-sm text-muted">
-                    {notification.body}
-                  </p>
-                  <p className="mt-1.5 text-xs text-muted">
-                    {notification.guildName
-                      ? `${notification.guildName} · `
-                      : ""}
-                    {timeAgo(notification.createdAt)}
-                  </p>
-                </div>
+                    event.preventDefault();
+                    void handleOpen(notification);
+                  }}
+                  className="flex min-w-0 flex-1 items-start gap-3 px-4 py-4"
+                >
+                  <NotificationIcon notification={notification} />
+
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium">{notification.title}</p>
+                    <p className="mt-0.5 text-sm text-muted">
+                      {notification.body}
+                    </p>
+                    <p className="mt-1.5 text-xs text-muted">
+                      {notification.guildName
+                        ? `${notification.guildName} · `
+                        : ""}
+                      {timeAgo(notification.createdAt)}
+                    </p>
+                  </div>
+
+                  {!notification.read ? (
+                    <span
+                      aria-label="Unread"
+                      className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary"
+                    />
+                  ) : null}
+                </Link>
 
                 {!notification.read ? (
-                  <span
-                    aria-label="Unread"
-                    className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary"
-                  />
+                  <div className="flex shrink-0 items-center pr-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void handleMarkRead(notification)}
+                      loading={markingId === notification.id}
+                      aria-label={`Mark "${notification.title}" as read`}
+                      title="Mark as read"
+                    >
+                      {markingId !== notification.id ? (
+                        <Check className="h-4 w-4" />
+                      ) : null}
+                      <span className="hidden sm:inline">Mark read</span>
+                    </Button>
+                  </div>
                 ) : null}
-              </Link>
+              </div>
             </li>
           ))}
         </ol>

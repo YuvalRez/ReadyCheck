@@ -3,7 +3,11 @@
 import { useEffect } from "react";
 
 import { useAuth } from "@/components/providers/auth-provider";
-import { pushOptedOut, registerForPush } from "@/lib/notifications/api";
+import {
+  listenForForegroundPush,
+  pushOptedOut,
+  registerForPush,
+} from "@/lib/notifications/api";
 
 /**
  * Refreshes this device's FCM token after sign-in (and after the browser has
@@ -13,6 +17,31 @@ import { pushOptedOut, registerForPush } from "@/lib/notifications/api";
  */
 export function PushRegistrar() {
   const { user } = useAuth();
+
+  // Firebase only shows an OS notification for a message that arrives while no
+  // app window is visible. Keep a listener mounted so messages received in the
+  // foreground still alert the phone.
+  useEffect(() => {
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+
+    listenForForegroundPush()
+      .then((stop) => {
+        if (active) {
+          unsubscribe = stop;
+        } else {
+          stop();
+        }
+      })
+      .catch((error) => {
+        console.warn("Could not listen for foreground push", error);
+      });
+
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (!user) return;

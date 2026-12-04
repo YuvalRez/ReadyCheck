@@ -98,7 +98,11 @@ written by that user (or, for a lobby announcement, the lobby itself was just
 created by that host). Inbox entries are written by that route, so republish the
 rules and configure the service account before expecting the bell to update.
 Players can turn push off for one device from **Notifications** without changing
-the browser-wide permission.
+the browser-wide permission. Inbox entries can be marked read individually
+without opening the lobby. When the app is already open, Firebase forwards the
+message to the page instead of displaying it, so the page shows the OS
+notification through the service worker; clicking it focuses the app and opens
+the lobby.
 
 ### Install as an app
 
@@ -214,9 +218,10 @@ firebase.json               emulator + deploy config
   tokens FCM reports as stale. A push failure never rolls back the in-app event
   or the lobby.
 - PWA install is handled by `app/manifest.ts` and one root service worker
-  (`/firebase-messaging-sw.js`) that combines Firebase messaging with a fetch
-  handler. Keep it the only worker registered at scope `/` so installability and
-  push do not fight over the scope.
+  (`/firebase-messaging-sw.js`) that combines Firebase messaging, the
+  foreground-notification click handler, and a fetch handler. Keep it the only
+  worker registered at scope `/` so installability and push do not fight over
+  the scope.
 - Authenticated routes use a thin Server Component `page.tsx` that exports
   `instant = false` and renders a sibling client view (e.g.
   `guilds/page.tsx` → `guilds/guilds-view.tsx`). The `(app)` auth gate renders a
