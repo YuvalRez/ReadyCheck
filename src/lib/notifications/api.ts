@@ -29,6 +29,7 @@ import type {
 const VAPID_KEY = process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY;
 const DEVICE_KEY = "readycheck.push.device-id";
 const OPT_OUT_KEY = "readycheck.push.opted-out";
+const REGISTERED_KEY = "readycheck.push.registered";
 const STATE_EVENT = "readycheck:push-state";
 
 export const pushConfigured = Boolean(VAPID_KEY);
@@ -46,6 +47,29 @@ function setPushOptedOut(value: boolean) {
     window.localStorage.setItem(OPT_OUT_KEY, "1");
   } else {
     window.localStorage.removeItem(OPT_OUT_KEY);
+  }
+
+  window.dispatchEvent(new Event(STATE_EVENT));
+}
+
+/**
+ * True once this browser recorded an FCM token for the signed-in account.
+ * Permission alone is not enough: a player can allow notifications straight
+ * from the browser's site settings, and that must not make the card claim push
+ * is on before a token exists.
+ */
+export function pushRegistered() {
+  if (typeof window === "undefined") return false;
+  return window.localStorage.getItem(REGISTERED_KEY) === "1";
+}
+
+function setPushRegistered(value: boolean) {
+  if (typeof window === "undefined") return;
+
+  if (value) {
+    window.localStorage.setItem(REGISTERED_KEY, "1");
+  } else {
+    window.localStorage.removeItem(REGISTERED_KEY);
   }
 
   window.dispatchEvent(new Event(STATE_EVENT));
@@ -166,6 +190,7 @@ export async function registerForPush(
   // Enabling is a fresh opt-in, even if the browser still remembers an older
   // grant from before the player turned push off.
   setPushOptedOut(false);
+  setPushRegistered(true);
 
   return { status: "granted" };
 }
@@ -196,6 +221,8 @@ export async function unregisterFromPush() {
   } catch (error) {
     console.warn("Could not revoke this browser's push token", error);
   }
+
+  setPushRegistered(false);
 }
 
 /**

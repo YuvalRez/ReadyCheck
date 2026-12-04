@@ -9,6 +9,7 @@ import {
   disablePush,
   pushConfigured,
   pushOptedOut,
+  pushRegistered,
   registerForPush,
   subscribeToPushState,
 } from "@/lib/notifications/api";
@@ -40,6 +41,11 @@ function pushState(): PushState {
   }
 
   if (pushOptedOut()) {
+    return "off";
+  }
+
+  // Permission granted from the browser's own settings still needs a token.
+  if (!pushRegistered()) {
     return "off";
   }
 
@@ -101,8 +107,9 @@ export function PushSettings() {
   const [disabling, setDisabling] = useState(false);
 
   // Permission can be granted while token registration still failed (for
-  // example when the rules are not deployed yet), so fall back to the enable
-  // button until a registration succeeds.
+  // example when the rules are not deployed yet) or granted straight from the
+  // browser's site settings. Keep showing the enable button until a token is
+  // recorded, so the card never claims push is on without one.
   const state: PushState = unsupported
     ? "unsupported"
     : retry
@@ -125,10 +132,14 @@ export function PushSettings() {
         setMessage(
           "Notification permission was dismissed. Try again when you're ready.",
         );
+      } else if (result.status === "denied") {
+        setMessage(
+          "Notifications are still blocked for this site. Allow them in your browser settings, then try again.",
+        );
       } else if (result.status === "unsupported") {
         setUnsupported(true);
       }
-      // "denied" and "unconfigured" are already reflected by the live state.
+      // "unconfigured" is already reflected by the live state.
     } catch (error) {
       console.warn("Could not enable push notifications", error);
       setRetry(true);
@@ -187,7 +198,8 @@ export function PushSettings() {
               <p className="mt-2 flex items-start gap-1.5 text-xs text-danger">
                 <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 Notifications are blocked for this site. Allow them in your
-                browser settings, then try again.
+                browser settings, then tap Try again. If the prompt never
+                appears, reload this page once.
               </p>
             ) : state === "unsupported" ? (
               <p className="mt-2 text-xs text-muted">
@@ -203,10 +215,10 @@ export function PushSettings() {
           </div>
         </div>
 
-        {state === "off" ? (
+        {state === "off" || state === "denied" ? (
           <Button onClick={handleEnable} loading={pending}>
             {!pending ? <BellRing className="h-4 w-4" /> : null}
-            Enable notifications
+            {state === "denied" ? "Try again" : "Enable notifications"}
           </Button>
         ) : state === "on" ? (
           <Button
